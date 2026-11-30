@@ -37,7 +37,7 @@
   "overrides": {
     "glob": "^14.0.6",
     "minimatch": "^11.0.9",
-    "chokidar": "^4.0.3"
+    "chokidar": "^6.0.0"
   },
   "allowScripts": {
     "fsevents": false
