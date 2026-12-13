@@ -1,0 +1,123 @@
+package io.jenkins.plugins.prism;
+
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import org.apache.commons.lang3.StringUtils;
+
+/**
+ * Options for {@link SourceStore#collect}: the consumer that requests the files, the encoding of the files, the
+ * additional source code directories, and the retention of the files.
+ *
+ * @author Ullrich Hafner
+ */
+@SuppressWarnings("PMD.DataClass")
+public final class CollectOptions {
+    private final String consumer;
+    private final Charset sourceCodeEncoding;
+    private final Set<String> sourceDirectories;
+    private final SourceCodeRetention retention;
+
+    private CollectOptions(
+            final String consumer,
+            final Charset sourceCodeEncoding,
+            final Set<String> sourceDirectories,
+            final SourceCodeRetention retention) {
+        this.consumer = consumer;
+        this.sourceCodeEncoding = sourceCodeEncoding;
+        this.sourceDirectories = Set.copyOf(sourceDirectories);
+        this.retention = retention;
+    }
+
+    public String getConsumer() {
+        return consumer;
+    }
+
+    public Charset getSourceCodeEncoding() {
+        return sourceCodeEncoding;
+    }
+
+    public Set<String> getSourceDirectories() {
+        return sourceDirectories;
+    }
+
+    public SourceCodeRetention getRetention() {
+        return retention;
+    }
+
+    /**
+     * Creates {@link CollectOptions}.
+     */
+    public static final class Builder {
+        private final String consumer;
+        private Charset sourceCodeEncoding = StandardCharsets.UTF_8;
+        private Set<String> sourceDirectories = Set.of();
+        private SourceCodeRetention retention = SourceCodeRetention.LAST_BUILD;
+
+        /**
+         * Creates a new builder.
+         *
+         * @param plugin
+         *         the ID of the plugin that requests the files, e.g., {@code coverage}
+         * @param id
+         *         the ID of the result within the plugin, e.g., the ID of a static analysis tool. The ID must be
+         *         stable over all builds of a job, since the retention of the files is computed per consumer.
+         */
+        public Builder(final String plugin, final String id) {
+            if (StringUtils.isBlank(plugin)) {
+                throw new IllegalArgumentException("The ID of the plugin must not be blank");
+            }
+            consumer = StringUtils.isBlank(id) ? plugin : plugin + ":" + id;
+        }
+
+        /**
+         * Sets the encoding of the source code files. The files are stored in UTF-8.
+         *
+         * @param encoding
+         *         the encoding of the source code files on the agent
+         *
+         * @return this builder
+         */
+        public Builder withSourceCodeEncoding(final Charset encoding) {
+            sourceCodeEncoding = encoding;
+            return this;
+        }
+
+        /**
+         * Sets the additional source code directories that are used to resolve relative file names. A directory is
+         * either relative to the workspace, or an absolute path that has been permitted in the global configuration
+         * (see {@link PrismConfiguration}). Other directories are skipped.
+         *
+         * @param directories
+         *         the source code directories
+         *
+         * @return this builder
+         */
+        public Builder withSourceDirectories(final Set<String> directories) {
+            sourceDirectories = Set.copyOf(directories);
+            return this;
+        }
+
+        /**
+         * Sets the retention of the files.
+         *
+         * @param sourceCodeRetention
+         *         the retention
+         *
+         * @return this builder
+         */
+        public Builder withRetention(final SourceCodeRetention sourceCodeRetention) {
+            retention = sourceCodeRetention;
+            return this;
+        }
+
+        /**
+         * Creates the options.
+         *
+         * @return the options
+         */
+        public CollectOptions build() {
+            return new CollectOptions(consumer, sourceCodeEncoding, sourceDirectories, retention);
+        }
+    }
+}

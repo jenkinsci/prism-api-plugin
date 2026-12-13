@@ -1,0 +1,357 @@
+package io.jenkins.plugins.prism;
+
+import edu.hm.hafner.util.FilteredLog;
+import edu.hm.hafner.util.VisibleForTesting;
+import hudson.FilePath;
+import hudson.model.Run;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Collectors;
+import java.util.zip.GZIPInputStream;
+import org.apache.commons.lang3.Strings;
+
+/**
+ * Stores the source code files of a build in the build folder, so that plugins can show the source code of the build
+ * later on (e.g., with the markers of warnings or the coverage of the lines). Each file is stored only once, even if
+ * several plugins request the same file. The files are stored in UTF-8, compressed with gzip, and named by the
+ * SHA-256 hash of their path. The file {@code index.json} maps the paths, and the aliases of the files to the stored
+ * files.
+ *
+ * <p>
+ * Usage in a step on the controller:
+ * </p>
+ * <pre>{@code
+ * var files = SourceStore.of(run).collect(workspace, fileNames,
+ *         new CollectOptions.Builder("coverage", id).withSourceCodeEncoding(charset).build(), log);
+ * }</pre>
+ *
+ * <p>
+ * Usage in a view:
+ * </p>
+ * <pre>{@code
+ * var store = SourceStore.of(run);
+ * store.find(fileName).map(file -> store.openReader(file)) ...
+ * }</pre>
+ *
+ * <p>
+ * The store is thread safe: steps that run in parallel in the same build can collect files at the same time. Reading
+ * does not require a lock, the index is replaced atomically. If several steps provide the same file, the first one
+ * wins. The content and the metadata of the agent are not trusted: the names of the files in the build folder are
+ * computed on the controller, the size of the transferred files is limited, and the content is always escaped when
+ * rendered.
+ * </p>
+ *
+ * @author Ullrich Hafner
+ */
+public final class SourceStore {
+    /** The name of the folder in the build folder that contains the source code files. */
+    public static final String FOLDER = "source-files";
+
+    static final String INDEX = "index.json";
+    static final String TEMP_PREFIX = ".tmp-";
+
+    private static final Map<Path, WeakReference<SourceStore>> STORES = new HashMap<>();
+    private static final ReentrantLock STORES_LOCK = new ReentrantLock();
+
+    /**
+     * Returns the source store of the specified build.
+     *
+     * @param run
+     *         the build
+     *
+     * @return the source store of the build
+     */
+    @SuppressWarnings("PMD.ShortMethodName")
+    public static SourceStore of(final Run<?, ?> run) {
+        return of(run.getRootDir().toPath());
+    }
+
+    @VisibleForTesting
+    @SuppressWarnings("PMD.ShortMethodName")
+    static SourceStore of(final Path buildFolder) {
+        var folder = buildFolder.toAbsolutePath().normalize().resolve(FOLDER);
+        STORES_LOCK.lock();
+        try {
+            STORES.values().removeIf(reference -> reference.get() == null);
+            var existing = Optional.ofNullable(STORES.get(folder)).map(WeakReference::get);
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+            var store = new SourceStore(folder);
+            STORES.put(folder, new WeakReference<>(store));
+            return store;
+        } finally {
+            STORES_LOCK.unlock();
+        }
+    }
+
+    private final Path folder;
+    private final ReentrantLock lock = new ReentrantLock();
+    private final AtomicReference<SourceIndex> index;
+
+    private SourceStore(final Path folder) {
+        this.folder = folder;
+        index = new AtomicReference<>(readIndex(folder.resolve(INDEX)));
+    }
+
+    private static SourceIndex readIndex(final Path file) {
+        if (!Files.isReadable(file)) {
+            return SourceIndex.empty();
+        }
+        try {
+            return SourceIndex.fromJson(Files.readString(file, StandardCharsets.UTF_8));
+        } catch (IOException | IllegalArgumentException exception) {
+            return SourceIndex.empty();
+        }
+    }
+
+    /**
+     * Returns whether this store contains no files.
+     *
+     * @return {@code true} if the store is empty
+     */
+    public boolean isEmpty() {
+        return index.get().isEmpty();
+    }
+
+    /**
+     * Returns all files of this store.
+     *
+     * @return the files
+     */
+    public Collection<SourceFile> getFiles() {
+        return index.get().getFiles();
+    }
+
+    /**
+     * Finds the file with the specified name. The name is either the path of the file in the store (see
+     * {@link SourceFile#getPath()}) or one of the file names that have been reported by the consumers (see
+     * {@link SourceFile#getAliases()}).
+     *
+     * @param fileName
+     *         the name of the file
+     *
+     * @return the file, or {@link Optional#empty()} if the file is not part of the store
+     */
+    public Optional<SourceFile> find(final String fileName) {
+        var current = index.get();
+        return current.find(fileName)
+                .or(() -> current.find(normalize(fileName)))
+                .or(() -> current.find(Strings.CS.removeStart(normalize(fileName), "./")));
+    }
+
+    private static String normalize(final String fileName) {
+        return fileName.replace('\\', '/');
+    }
+
+    /**
+     * Opens a reader for the content of the specified file.
+     *
+     * @param file
+     *         the file to read
+     *
+     * @return the reader, the content is decoded as UTF-8
+     * @throws IOException
+     *         if the file can't be read
+     */
+    public Reader openReader(final SourceFile file) throws IOException {
+        InputStream stream = Files.newInputStream(folder.resolve(StorePaths.getFileName(file.getPath())));
+        try {
+            return new InputStreamReader(new GZIPInputStream(stream), StandardCharsets.UTF_8);
+        } catch (IOException exception) {
+            stream.close();
+            throw exception;
+        }
+    }
+
+    /**
+     * Collects the specified files in the workspace and stores them in this store. Files that are already stored are
+     * not transferred again. Afterward, the files of the consumer in previous builds are removed if required by the
+     * retention of the options.
+     *
+     * @param run
+     *         the build that owns this store
+     * @param workspace
+     *         the workspace on the agent
+     * @param fileNames
+     *         the names of the files to collect: absolute paths, paths relative to the workspace, or paths relative to
+     *         one of the source directories of the options
+     * @param options
+     *         the options
+     * @param log
+     *         the log
+     *
+     * @return the stored files, mapped by the requested file names. Files that could not be stored (not found, not
+     *         permitted, binary, or too large) are not part of the map.
+     * @throws InterruptedException
+     *         if the user canceled the build
+     */
+    public Map<String, SourceFile> collect(
+            final Run<?, ?> run,
+            final FilePath workspace,
+            final Collection<String> fileNames,
+            final CollectOptions options,
+            final FilteredLog log)
+            throws InterruptedException {
+        var configuration = PrismConfiguration.getInstance();
+        var stored = collect(
+                workspace,
+                fileNames,
+                options,
+                configuration.getNormalizedSourceDirectories(),
+                configuration.getMaximumSourceFileSizeInBytes(),
+                log);
+        cleanup(run, options, log);
+        return stored;
+    }
+
+    @VisibleForTesting
+    Map<String, SourceFile> collect(
+            final FilePath workspace,
+            final Collection<String> fileNames,
+            final CollectOptions options,
+            final Set<String> permittedDirectories,
+            final long maximumFileSize,
+            final FilteredLog log)
+            throws InterruptedException {
+        if (options.getRetention() == SourceCodeRetention.NEVER) {
+            log.logInfo("Skipping the storage of source code files (retention is NEVER)");
+            return Map.of();
+        }
+
+        var snapshot = index.get();
+        var known = new LinkedHashMap<String, SourceFile>();
+        var missing = new ArrayList<String>();
+        for (String fileName : Set.copyOf(fileNames)) {
+            snapshot.find(fileName).ifPresentOrElse(file -> known.put(fileName, file), () -> missing.add(fileName));
+        }
+        log.logInfo(
+                "Storing %d source code files for '%s' (%d already stored)",
+                fileNames.size(), options.getConsumer(), known.size());
+
+        var added = new ArrayList<SourceFile>();
+        known.forEach((fileName, file) -> added.add(file.requestedBy(fileName, options.getConsumer())));
+        var requested = new HashMap<String, String>();
+        if (!missing.isEmpty()) {
+            var storedPaths =
+                    snapshot.getFiles().stream().map(SourceFile::getPath).collect(Collectors.toSet());
+            new SourceTransfer(folder, options, permittedDirectories, maximumFileSize, log)
+                    .transfer(
+                            workspace, missing, storedPaths, path -> index.get().get(path))
+                    .forEach((fileName, entry) -> {
+                        added.add(entry);
+                        requested.put(fileName, entry.getPath());
+                    });
+        }
+        known.forEach((fileName, file) -> requested.put(fileName, file.getPath()));
+
+        var updated = commit(added, log);
+        var result = new HashMap<String, SourceFile>();
+        requested.forEach((fileName, path) -> updated.get(path).ifPresent(file -> result.put(fileName, file)));
+        return Map.copyOf(result);
+    }
+
+    private SourceIndex commit(final List<SourceFile> files, final FilteredLog log) {
+        if (files.isEmpty()) {
+            return index.get();
+        }
+        lock.lock();
+        try {
+            var updated = index.get().with(files);
+            writeIndex(updated, log);
+            index.set(updated);
+            return updated;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void writeIndex(final SourceIndex updated, final FilteredLog log) {
+        try {
+            Files.createDirectories(folder);
+            var temp = Files.createTempFile(folder, TEMP_PREFIX, ".json");
+            try {
+                Files.writeString(temp, updated.toJson(), StandardCharsets.UTF_8);
+                AtomicFiles.replace(temp, folder.resolve(INDEX));
+            } finally {
+                AtomicFiles.delete(temp);
+            }
+        } catch (IOException exception) {
+            log.logException(exception, "Can't write the index of the source code files");
+        }
+    }
+
+    /**
+     * Removes the files of the consumer in previous builds, if required by the retention of the options. Only one
+     * store is locked at a time, so there is no deadlock with other builds.
+     *
+     * @param run
+     *         the current build
+     * @param options
+     *         the options with the consumer and the retention
+     * @param log
+     *         the log
+     */
+    @VisibleForTesting
+    static void cleanup(final Run<?, ?> run, final CollectOptions options, final FilteredLog log) {
+        var retention = options.getRetention();
+        if (retention != SourceCodeRetention.LAST_BUILD && retention != SourceCodeRetention.NEVER) {
+            return;
+        }
+        for (Run<?, ?> build = run.getPreviousCompletedBuild();
+                build != null;
+                build = build.getPreviousCompletedBuild()) {
+            var folder = build.getRootDir().toPath().resolve(FOLDER);
+            if (Files.isDirectory(folder)) {
+                of(build).removeConsumer(options.getConsumer(), build.getDisplayName(), log);
+            }
+        }
+    }
+
+    @VisibleForTesting
+    void removeConsumer(final String consumer, final String buildName, final FilteredLog log) {
+        lock.lock();
+        try {
+            var current = index.get();
+            if (current.getFiles().stream()
+                    .noneMatch(file -> file.getConsumers().contains(consumer))) {
+                return;
+            }
+            var updated = current.withoutConsumer(consumer);
+            var remaining = updated.getFiles().stream().map(SourceFile::getPath).collect(Collectors.toSet());
+            int deleted = 0;
+            for (SourceFile file : current.getFiles()) {
+                if (!remaining.contains(file.getPath())) {
+                    AtomicFiles.delete(folder.resolve(StorePaths.getFileName(file.getPath())));
+                    deleted++;
+                }
+            }
+            if (updated.isEmpty()) {
+                AtomicFiles.delete(folder.resolve(INDEX));
+                AtomicFiles.deleteFolderIfEmpty(folder);
+            } else {
+                writeIndex(updated, log);
+            }
+            index.set(updated);
+            log.logInfo("Deleted %d source code files of build %s", deleted, buildName);
+        } finally {
+            lock.unlock();
+        }
+    }
+}

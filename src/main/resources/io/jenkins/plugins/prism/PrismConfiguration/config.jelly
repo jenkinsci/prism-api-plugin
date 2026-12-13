@@ -17,6 +17,9 @@
     <f:entry title="${%title.protectSourceCodeByPermission}" field="protectSourceCodeByPermission">
       <f:checkbox/>
     </f:entry>
+    <f:entry title="${%title.maximumSourceFileSize}" field="maximumSourceFileSize">
+      <f:number clazz="positive-number" min="1" default="5"/>
+    </f:entry>
   </f:section>
 
 </j:jelly>

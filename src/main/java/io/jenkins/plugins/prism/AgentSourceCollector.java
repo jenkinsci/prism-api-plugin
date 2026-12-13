@@ -1,0 +1,336 @@
+package io.jenkins.plugins.prism;
+
+import edu.hm.hafner.util.FilteredLog;
+import edu.hm.hafner.util.PackageDetectorFactory;
+import edu.hm.hafner.util.PathUtil;
+import hudson.remoting.RemoteOutputStream;
+import hudson.remoting.VirtualChannel;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Serial;
+import java.io.Serializable;
+import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import jenkins.MasterToSlaveFileCallable;
+
+/**
+ * Collects source code files in the workspace of the agent. The files are resolved, checked, decoded with the
+ * encoding of the files, and written as UTF-8 to a zip archive that is streamed to the controller. The entries of the
+ * archive are named by their index ({@code 0}, {@code 1}, ...), the controller never uses names provided by the
+ * agent for files in the build folder.
+ *
+ * @author Ullrich Hafner
+ */
+@SuppressWarnings("PMD.LooseCoupling") // the fields must be serializable
+class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollector.CollectedFiles> {
+    @Serial
+    private static final long serialVersionUID = -2591474583421047195L;
+
+    private static final PathUtil PATH_UTIL = new PathUtil();
+    private static final int BINARY_CHECK_SIZE = 8 * 1024;
+
+    @SuppressWarnings("serial")
+    private final ArrayList<String> requestedFiles;
+
+    @SuppressWarnings("serial")
+    private final HashSet<String> storedFiles;
+
+    private final String sourceCodeEncoding;
+
+    @SuppressWarnings("serial")
+    private final HashSet<String> requestedSourceDirectories;
+
+    @SuppressWarnings("serial")
+    private final HashSet<String> permittedSourceDirectories;
+
+    private final long maximumFileSize;
+    private final RemoteOutputStream archive;
+
+    /**
+     * Creates a new collector.
+     *
+     * @param requestedFiles
+     *         the files to collect: absolute paths, paths relative to the workspace, or paths relative to one of the
+     *         source directories
+     * @param storedFiles
+     *         the paths of the files that are already stored, these files are resolved but not transferred again
+     * @param sourceCodeEncoding
+     *         the encoding of the files
+     * @param requestedSourceDirectories
+     *         the source directories requested by the consumer
+     * @param permittedSourceDirectories
+     *         the absolute source directories outside the workspace that are permitted in the global configuration
+     * @param maximumFileSize
+     *         the maximum size of a file in bytes
+     * @param archive
+     *         the stream to write the zip archive to
+     */
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    AgentSourceCollector(
+            final List<String> requestedFiles,
+            final Set<String> storedFiles,
+            final Charset sourceCodeEncoding,
+            final Set<String> requestedSourceDirectories,
+            final Set<String> permittedSourceDirectories,
+            final long maximumFileSize,
+            final RemoteOutputStream archive) {
+        super();
+
+        this.requestedFiles = new ArrayList<>(requestedFiles);
+        this.storedFiles = new HashSet<>(storedFiles);
+        this.sourceCodeEncoding = sourceCodeEncoding.name();
+        this.requestedSourceDirectories = new HashSet<>(requestedSourceDirectories);
+        this.permittedSourceDirectories = new HashSet<>(permittedSourceDirectories);
+        this.maximumFileSize = maximumFileSize;
+        this.archive = archive;
+    }
+
+    @Override
+    public CollectedFiles invoke(final File workspaceFolder, final VirtualChannel channel) throws IOException {
+        var log = new FilteredLog("Errors while collecting source code files:");
+        var workspace = workspaceFolder.toPath().toAbsolutePath().normalize();
+        var context = new Context(workspace, log);
+
+        try (var zip = new ZipOutputStream(new BufferedOutputStream(archive))) {
+            for (String requested : requestedFiles) {
+                collect(requested, context, zip);
+            }
+        }
+        log.logInfo(
+                "-> %d files transferred, %d already stored, %d not found, %d skipped",
+                context.transferred, context.alreadyStored, context.notFound, context.skipped);
+        return new CollectedFiles(context.files, log);
+    }
+
+    private void collect(final String requested, final Context context, final ZipOutputStream zip) throws IOException {
+        var resolved = context.resolve(requested);
+        if (resolved.isEmpty()) {
+            context.notFound++;
+            return;
+        }
+        var file = resolved.get();
+        var path = context.toStorePath(file);
+        if (storedFiles.contains(path) || context.entries.containsKey(path)) {
+            context.alreadyStored++;
+            context.files.add(new CollectedFile(requested, path, CollectedFile.NO_CONTENT, ""));
+            return;
+        }
+        var content = readContent(requested, file, context.log);
+        if (content.isEmpty()) {
+            context.skipped++;
+            return;
+        }
+        int entry = context.entries.size();
+        zip.putNextEntry(new ZipEntry(String.valueOf(entry)));
+        zip.write(content.get());
+        zip.closeEntry();
+        context.entries.put(path, entry);
+        context.files.add(new CollectedFile(requested, path, entry, detectPackage(file)));
+        context.transferred++;
+    }
+
+    private Optional<byte[]> readContent(final String requested, final Path file, final FilteredLog log) {
+        try {
+            return readContent(file, log);
+        } catch (IOException exception) {
+            log.logException(exception, "- '%s': can't read file", requested);
+            return Optional.empty();
+        }
+    }
+
+    private Optional<byte[]> readContent(final Path file, final FilteredLog log) throws IOException {
+        long size = Files.size(file);
+        if (size > maximumFileSize) {
+            log.logError("- '%s': skipped, the file is larger than %d bytes (%d bytes)", file, maximumFileSize, size);
+            return Optional.empty();
+        }
+        if (isBinary(file)) {
+            log.logError("- '%s': skipped, the file is a binary file", file);
+            return Optional.empty();
+        }
+        var decoder = Charset.forName(sourceCodeEncoding)
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE);
+        var text = decoder.decode(ByteBuffer.wrap(Files.readAllBytes(file)));
+        return Optional.of(text.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private boolean isBinary(final Path file) throws IOException {
+        try (InputStream stream = Files.newInputStream(file)) {
+            var header = stream.readNBytes(BINARY_CHECK_SIZE);
+            for (byte b : header) {
+                if (b == 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private String detectPackage(final Path file) {
+        return PackageDetectorFactory.createPackageDetectors()
+                .detectPackageName(file.toString(), Charset.forName(sourceCodeEncoding))
+                .orElse("");
+    }
+
+    /** The state of a single invocation. */
+    private class Context {
+        private final Path workspace;
+        private final Path realWorkspace;
+        private final List<Path> sourceDirectories;
+        private final List<Path> realPermittedDirectories;
+        private final FilteredLog log;
+        private final Map<String, Integer> entries = new HashMap<>();
+        private final List<CollectedFile> files = new ArrayList<>();
+        private int transferred;
+        private int alreadyStored;
+        private int notFound;
+        private int skipped;
+
+        Context(final Path workspace, final FilteredLog log) {
+            this.workspace = workspace;
+            this.log = log;
+            realWorkspace = toRealPath(workspace);
+
+            var filtered = new SourceDirectoryFilter()
+                    .getPermittedSourceDirectories(
+                            workspace.toString(), permittedSourceDirectories, requestedSourceDirectories, log);
+            sourceDirectories = new ArrayList<>();
+            for (String directory : filtered) {
+                try {
+                    sourceDirectories.add(workspace.resolve(directory).normalize());
+                } catch (InvalidPathException exception) {
+                    log.logException(exception, "Skipping invalid source directory '%s'", directory);
+                }
+            }
+            realPermittedDirectories = new ArrayList<>();
+            for (String directory : permittedSourceDirectories) {
+                try {
+                    realPermittedDirectories.add(toRealPath(Path.of(directory)));
+                } catch (InvalidPathException ignored) {
+                    // skip invalid directories
+                }
+            }
+        }
+
+        private Path toRealPath(final Path path) {
+            try {
+                return path.toRealPath();
+            } catch (IOException exception) {
+                return path.toAbsolutePath().normalize();
+            }
+        }
+
+        /**
+         * Resolves the specified file name. The file must be a regular file within the workspace or within a
+         * permitted source directory. Symbolic links are resolved before the file is checked.
+         *
+         * @param fileName
+         *         the file name to resolve
+         *
+         * @return the resolved file
+         */
+        Optional<Path> resolve(final String fileName) {
+            for (Path candidate : getCandidates(fileName)) {
+                if (Files.isRegularFile(candidate)) {
+                    if (isPermitted(candidate)) {
+                        return Optional.of(candidate);
+                    }
+                    log.logError("- '%s': skipped, the file is not part of the workspace", fileName);
+                    return Optional.empty();
+                }
+            }
+            return Optional.empty();
+        }
+
+        private List<Path> getCandidates(final String fileName) {
+            var candidates = new ArrayList<Path>();
+            try {
+                if (PATH_UTIL.isAbsolute(fileName)) {
+                    candidates.add(Path.of(fileName).normalize());
+                } else {
+                    candidates.add(workspace.resolve(fileName).normalize());
+                    for (Path directory : sourceDirectories) {
+                        candidates.add(directory.resolve(fileName).normalize());
+                    }
+                }
+            } catch (InvalidPathException exception) {
+                log.logException(exception, "- '%s': skipped, invalid file name", fileName);
+            }
+            return candidates;
+        }
+
+        private boolean isPermitted(final Path file) {
+            var real = toRealPath(file);
+            return real.startsWith(realWorkspace)
+                    || realPermittedDirectories.stream().anyMatch(real::startsWith);
+        }
+
+        /**
+         * Returns the path of the file in the store: the path relative to the workspace if the file is part of the
+         * workspace, otherwise the absolute path.
+         *
+         * @param file
+         *         the file
+         *
+         * @return the path in the store
+         */
+        String toStorePath(final Path file) {
+            if (file.startsWith(workspace)) {
+                return PATH_UTIL.getRelativePath(workspace.relativize(file));
+            }
+            return PATH_UTIL.getAbsolutePath(file);
+        }
+    }
+
+    /**
+     * A file that has been resolved on the agent.
+     *
+     * @param requested
+     *         the file name requested by the consumer
+     * @param path
+     *         the path of the file in the store
+     * @param entry
+     *         the index of the entry in the archive, or {@link #NO_CONTENT} if the content has not been transferred
+     * @param packageName
+     *         the detected package name
+     */
+    record CollectedFile(String requested, String path, int entry, String packageName) implements Serializable {
+        static final int NO_CONTENT = -1;
+
+        boolean hasContent() {
+            return entry != NO_CONTENT;
+        }
+    }
+
+    /**
+     * The result of the collector: the resolved files and the log.
+     *
+     * @param files
+     *         the resolved files
+     * @param log
+     *         the log
+     */
+    record CollectedFiles(List<CollectedFile> files, FilteredLog log) implements Serializable {
+        CollectedFiles {
+            files = new ArrayList<>(files);
+        }
+    }
+}
