@@ -104,7 +104,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
     public CollectedFiles invoke(final File workspaceFolder, final VirtualChannel channel) throws IOException {
         var log = new FilteredLog("Errors while collecting source code files:");
         var workspace = workspaceFolder.toPath().toAbsolutePath().normalize();
-        var context = new Context(workspace, log);
+        var context = new Context(workspace, permittedSourceDirectories, requestedSourceDirectories, log);
 
         try (var zip = new ZipOutputStream(new BufferedOutputStream(archive))) {
             for (String requested : requestedFiles) {
@@ -190,7 +190,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
     }
 
     /** The state of a single invocation. */
-    private class Context {
+    private static final class Context {
         private final Path workspace;
         private final Path realWorkspace;
         private final List<Path> sourceDirectories;
@@ -203,7 +203,11 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
         private int notFound;
         private int skipped;
 
-        Context(final Path workspace, final FilteredLog log) {
+        Context(
+                final Path workspace,
+                final Set<String> permittedSourceDirectories,
+                final Set<String> requestedSourceDirectories,
+                final FilteredLog log) {
             this.workspace = workspace;
             this.log = log;
             realWorkspace = toRealPath(workspace);
@@ -229,7 +233,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
             }
         }
 
-        private Path toRealPath(final Path path) {
+        private static Path toRealPath(final Path path) {
             try {
                 return path.toRealPath();
             } catch (IOException exception) {

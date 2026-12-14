@@ -98,7 +98,8 @@ class SourceTransfer {
     private AgentSourceCollector.CollectedFiles receive(
             final FilePath workspace, final List<String> fileNames, final Set<String> storedPaths, final Path archive)
             throws IOException, InterruptedException {
-        try (var output = Files.newOutputStream(archive)) {
+        try (var output = Files.newOutputStream(archive);
+                var remote = new RemoteOutputStream(output)) {
             var collected = workspace.act(new AgentSourceCollector(
                     fileNames,
                     storedPaths,
@@ -106,7 +107,7 @@ class SourceTransfer {
                     options.getSourceDirectories(),
                     permittedDirectories,
                     maximumFileSize,
-                    new RemoteOutputStream(output)));
+                    remote));
             var channel = workspace.getChannel();
             if (channel != null) {
                 channel.syncLocalIO(); // make sure that all bytes of the archive have been written
