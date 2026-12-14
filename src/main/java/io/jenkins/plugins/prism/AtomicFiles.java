@@ -3,6 +3,7 @@ package io.jenkins.plugins.prism;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -20,7 +21,10 @@ final class AtomicFiles {
 
     /**
      * Moves the file to the target, the first file wins: if the target already exists (stored by another thread), the
-     * file is not moved.
+     * file is not moved and the existing target is kept. The target is created as a hard link of the file, since
+     * creating a link fails atomically if the target exists on all platforms (an atomic move replaces an existing
+     * target on Windows and on POSIX systems). If the file system does not support hard links, then the file is
+     * moved without replacing an existing target. The source file is deleted in any case.
      *
      * @param source
      *         the file to move
@@ -32,15 +36,26 @@ final class AtomicFiles {
      */
     static void moveIfAbsent(final Path source, final Path target) throws IOException {
         try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+            Files.createLink(target, source);
         } catch (FileAlreadyExistsException exception) {
             // another thread was faster, the first file wins
-        } catch (AtomicMoveNotSupportedException exception) {
-            try {
-                Files.move(source, target);
-            } catch (FileAlreadyExistsException ignored) {
-                // another thread was faster, the first file wins
+        } catch (UnsupportedOperationException | FileSystemException exception) {
+            moveWithoutReplace(source, target);
+        } finally {
+            delete(source);
+        }
+    }
+
+    private static void moveWithoutReplace(final Path source, final Path target) throws IOException {
+        try {
+            Files.move(source, target);
+        } catch (FileAlreadyExistsException exception) {
+            // another thread was faster, the first file wins
+        } catch (IOException exception) {
+            if (Files.notExists(target)) {
+                throw exception;
             }
+            // another thread is just creating the target, the first file wins
         }
     }
 

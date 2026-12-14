@@ -459,24 +459,25 @@ class SourceStoreTest {
         var store = SourceStore.of(build);
         int steps = 8;
         var tasks = new ArrayList<Callable<Map<String, SourceFile>>>();
+        var logs = new ArrayList<FilteredLog>();
         for (int step = 0; step < steps; step++) {
             var own = write(workspace, "step/Step" + step + ".java", "class Step" + step);
             var files = new ArrayList<>(shared);
             files.add(PATH_UTIL.getAbsolutePath(own));
             var consumer = "step" + step;
+            var log = new FilteredLog("Errors");
+            logs.add(log);
             tasks.add(() -> store.collect(
-                    new FilePath(workspace.toFile()),
-                    files,
-                    options(consumer, ""),
-                    Set.of(),
-                    MAX_SIZE,
-                    new FilteredLog("Errors")));
+                    new FilePath(workspace.toFile()), files, options(consumer, ""), Set.of(), MAX_SIZE, log));
         }
 
         try (var executor = Executors.newFixedThreadPool(steps)) {
             for (Future<Map<String, SourceFile>> result : executor.invokeAll(tasks)) {
                 assertThat(result.get()).hasSize(51);
             }
+        }
+        for (FilteredLog log : logs) {
+            assertThat(log.getErrorMessages()).isEmpty();
         }
 
         assertThat(store.getFiles()).hasSize(50 + steps);

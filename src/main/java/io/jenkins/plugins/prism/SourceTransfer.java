@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.zip.GZIPOutputStream;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.apache.commons.io.input.BoundedInputStream;
 
@@ -127,12 +128,7 @@ class SourceTransfer {
                     if (zipEntry == null) {
                         log.logError("- missing content of '%s'", file.path());
                     } else {
-                        try (var content = BoundedInputStream.builder()
-                                .setInputStream(zip.getInputStream(zipEntry))
-                                .setMaxCount(getLimit() + 1)
-                                .get()) {
-                            store(file, content).ifPresent(entry -> transferred.put(entry.getPath(), entry));
-                        }
+                        store(zip, zipEntry, file).ifPresent(entry -> transferred.put(entry.getPath(), entry));
                     }
                 }
             }
@@ -142,6 +138,18 @@ class SourceTransfer {
 
     private long getLimit() {
         return maximumFileSize * MAX_EXPANSION;
+    }
+
+    private Optional<SourceFile> store(final ZipFile zip, final ZipEntry zipEntry, final CollectedFile file) {
+        try (var content = BoundedInputStream.builder()
+                .setInputStream(zip.getInputStream(zipEntry))
+                .setMaxCount(getLimit() + 1)
+                .get()) {
+            return store(file, content);
+        } catch (IOException exception) {
+            log.logException(exception, "- can't store '%s'", file.path());
+            return Optional.empty();
+        }
     }
 
     private Optional<SourceFile> store(final CollectedFile file, final InputStream content) throws IOException {
