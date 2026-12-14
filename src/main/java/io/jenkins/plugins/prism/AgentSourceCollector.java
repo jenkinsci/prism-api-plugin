@@ -1,6 +1,7 @@
 package io.jenkins.plugins.prism;
 
 import edu.hm.hafner.util.FilteredLog;
+import edu.hm.hafner.util.ModuleDetectorRunner;
 import edu.hm.hafner.util.PackageDetectorFactory;
 import edu.hm.hafner.util.PathUtil;
 import hudson.remoting.RemoteOutputStream;
@@ -127,7 +128,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
         var path = context.toStorePath(file);
         if (storedFiles.contains(path) || context.entries.containsKey(path)) {
             context.alreadyStored++;
-            context.files.add(new CollectedFile(requested, path, CollectedFile.NO_CONTENT, ""));
+            context.files.add(new CollectedFile(requested, path, CollectedFile.NO_CONTENT, "", ""));
             return;
         }
         var content = readContent(requested, file, context.log);
@@ -140,7 +141,8 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
         zip.write(content.get());
         zip.closeEntry();
         context.entries.put(path, entry);
-        context.files.add(new CollectedFile(requested, path, entry, detectPackage(file)));
+        context.files.add(new CollectedFile(
+                requested, path, entry, context.moduleDetector.guessModuleName(file.toString()), detectPackage(file)));
         context.transferred++;
     }
 
@@ -196,6 +198,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
         private final List<Path> sourceDirectories;
         private final List<Path> realPermittedDirectories;
         private final FilteredLog log;
+        private final ModuleDetectorRunner moduleDetector;
         private final Map<String, Integer> entries = new HashMap<>();
         private final List<CollectedFile> files = new ArrayList<>();
         private int transferred;
@@ -211,6 +214,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
             this.workspace = workspace;
             this.log = log;
             realWorkspace = toRealPath(workspace);
+            moduleDetector = new ModuleDetectorRunner(workspace);
 
             var filtered = new SourceDirectoryFilter()
                     .getPermittedSourceDirectories(
@@ -312,10 +316,13 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
      *         the path of the file in the store
      * @param entry
      *         the index of the entry in the archive, or {@link #NO_CONTENT} if the content has not been transferred
+     * @param module
+     *         the detected module name
      * @param packageName
      *         the detected package name
      */
-    record CollectedFile(String requested, String path, int entry, String packageName) implements Serializable {
+    record CollectedFile(String requested, String path, int entry, String module, String packageName)
+            implements Serializable {
         static final int NO_CONTENT = -1;
 
         boolean hasContent() {

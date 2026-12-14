@@ -168,7 +168,7 @@ class SourceTransfer {
             AtomicFiles.moveIfAbsent(temp, folder.resolve(StorePaths.getFileName(file.path())));
             return Optional.of(new SourceFile(
                     file.path(),
-                    "",
+                    StorePaths.sanitize(file.module()),
                     StorePaths.sanitize(file.packageName()),
                     size,
                     StorePaths.toHex(digest.digest()),

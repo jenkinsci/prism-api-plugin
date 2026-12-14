@@ -167,7 +167,8 @@ Files that are not found, binary files (files that contain a NUL byte), and file
 size of the global configuration are skipped, the reasons are reported in the log.
 
 Each `SourceFile` provides the path of the file in the store (relative to the workspace, or absolute if the file is
-part of a permitted source directory outside the workspace), the package (detected on the agent), the size, the
+part of a permitted source directory outside the workspace), the module and the package (both detected on the agent,
+the module using the Maven, Ant, Gradle, or OSGi files of the workspace), the size, the
 SHA-256 hash of the content, the aliases (the file names that have been requested by the consumers), and the
 consumers that requested the file.
 

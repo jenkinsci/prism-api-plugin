@@ -113,6 +113,45 @@ class SourceStoreTest {
     }
 
     /**
+     * Verifies that the module of a file is detected using the Maven, Ant, or Gradle files of the workspace.
+     *
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    void shouldDetectModules(@TempDir final Path workspace, @TempDir final Path build) throws Exception {
+        write(workspace, "pom.xml", "<project><artifactId>parent</artifactId></project>");
+        write(workspace, "maven/pom.xml", "<project><name>Maven Module</name><artifactId>maven</artifactId></project>");
+        write(workspace, "ant/build.xml", "<project name=\"Ant Module\"/>");
+        var maven = "maven/" + JAVA_FILE;
+        var ant = "ant/" + JAVA_FILE;
+        var root = "src/Root.java";
+        write(workspace, maven, JAVA_CONTENT);
+        write(workspace, ant, JAVA_CONTENT);
+        write(workspace, root, JAVA_CONTENT);
+
+        var store = SourceStore.of(build);
+        var files = collect(store, workspace, options("warnings", ""), maven, ant, root);
+
+        assertThat(files.get(maven).getModule()).isEqualTo("Maven Module");
+        assertThat(files.get(ant).getModule()).isEqualTo("Ant Module");
+        assertThat(files.get(root).getModule()).isEqualTo("parent");
+
+        Files.delete(workspace.resolve("pom.xml"));
+        var outside = "other/Other.java";
+        write(workspace, outside, JAVA_CONTENT);
+        var withoutModule = collect(store, workspace, options("warnings", ""), outside);
+
+        assertThat(withoutModule.get(outside).getModule()).isEmpty();
+        assertThat(SourceStore.of(build).find(maven)).map(SourceFile::getModule).contains("Maven Module");
+    }
+
+    /**
      * Verifies that files are found by a unique suffix of their path that starts at a segment boundary.
      *
      * @param workspace
