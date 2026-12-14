@@ -82,6 +82,11 @@ class SourceStoreTest {
         try (var children = Files.list(folder)) {
             assertThat(children).hasSize(2); // no temporary files left
         }
+
+        Files.delete(folder.resolve(StorePaths.getFileName(JAVA_FILE)));
+        assertThat(store.find(JAVA_FILE)).isEmpty();
+        assertThat(store.findBySuffix("Hello.java")).isEmpty();
+        assertThat(store.getFiles()).containsExactly(stored);
     }
 
     /**
@@ -245,6 +250,8 @@ class SourceStoreTest {
                 .anySatisfy(message -> assertThat(message).contains("binary.class", "binary file"))
                 .anySatisfy(message -> assertThat(message).contains("large.txt", "larger than 1024 bytes"))
                 .anySatisfy(message -> assertThat(message).contains("link.txt", "not part of the workspace"));
+        assertThat(log.getInfoMessages())
+                .contains("-> 0 files transferred, 0 already stored, 1 not found, 2 not permitted, 2 skipped");
     }
 
     /**
@@ -351,7 +358,7 @@ class SourceStoreTest {
         assertThat(log.getInfoMessages())
                 .contains(
                         "Storing 2 source code files for 'coverage' (1 already stored)",
-                        "-> 0 files transferred, 1 already stored, 0 not found, 0 skipped");
+                        "-> 0 files transferred, 1 already stored, 0 not found, 0 not permitted, 0 skipped");
     }
 
     /**

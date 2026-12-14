@@ -113,15 +113,14 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
             }
         }
         log.logInfo(
-                "-> %d files transferred, %d already stored, %d not found, %d skipped",
-                context.transferred, context.alreadyStored, context.notFound, context.skipped);
+                "-> %d files transferred, %d already stored, %d not found, %d not permitted, %d skipped",
+                context.transferred, context.alreadyStored, context.notFound, context.notPermitted, context.skipped);
         return new CollectedFiles(context.files, log);
     }
 
     private void collect(final String requested, final Context context, final ZipOutputStream zip) throws IOException {
         var resolved = context.resolve(requested);
         if (resolved.isEmpty()) {
-            context.notFound++;
             return;
         }
         var file = resolved.get();
@@ -204,6 +203,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
         private int transferred;
         private int alreadyStored;
         private int notFound;
+        private int notPermitted;
         private int skipped;
 
         Context(
@@ -247,7 +247,8 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
 
         /**
          * Resolves the specified file name. The file must be a regular file within the workspace or within a
-         * permitted source directory. Symbolic links are resolved before the file is checked.
+         * permitted source directory. Symbolic links are resolved before the file is checked. Files that are not
+         * found or not permitted are counted in the statistics.
          *
          * @param fileName
          *         the file name to resolve
@@ -261,9 +262,11 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
                         return Optional.of(candidate);
                     }
                     log.logError("- '%s': skipped, the file is not part of the workspace", fileName);
+                    notPermitted++;
                     return Optional.empty();
                 }
             }
+            notFound++;
             return Optional.empty();
         }
 

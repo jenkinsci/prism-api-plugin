@@ -149,7 +149,7 @@ public final class SourceStore {
     /**
      * Finds the file with the specified name. The name is either the path of the file in the store (see
      * {@link SourceFile#getPath()}) or one of the file names that have been reported by the consumers (see
-     * {@link SourceFile#getAliases()}).
+     * {@link SourceFile#getAliases()}). Files whose content has been deleted (or can't be read) are not returned.
      *
      * @param fileName
      *         the name of the file
@@ -160,7 +160,16 @@ public final class SourceStore {
         var current = index.get();
         return current.find(fileName)
                 .or(() -> current.find(normalize(fileName)))
-                .or(() -> current.find(Strings.CS.removeStart(normalize(fileName), "./")));
+                .or(() -> current.find(Strings.CS.removeStart(normalize(fileName), "./")))
+                .filter(this::isReadable);
+    }
+
+    private boolean isReadable(final SourceFile file) {
+        return Files.isReadable(getContentFile(file));
+    }
+
+    private Path getContentFile(final SourceFile file) {
+        return folder.resolve(StorePaths.getFileName(file.getPath()));
     }
 
     /**
@@ -177,7 +186,9 @@ public final class SourceStore {
      */
     public Optional<SourceFile> findBySuffix(final String relativePath) {
         return find(relativePath)
-                .or(() -> index.get().findBySuffix(Strings.CS.removeStart(normalize(relativePath), "./")));
+                .or(() -> index.get()
+                        .findBySuffix(Strings.CS.removeStart(normalize(relativePath), "./"))
+                        .filter(this::isReadable));
     }
 
     private static String normalize(final String fileName) {
@@ -195,7 +206,7 @@ public final class SourceStore {
      *         if the file can't be read
      */
     public Reader openReader(final SourceFile file) throws IOException {
-        InputStream stream = Files.newInputStream(folder.resolve(StorePaths.getFileName(file.getPath())));
+        InputStream stream = Files.newInputStream(getContentFile(file));
         try {
             return new InputStreamReader(new GZIPInputStream(stream), StandardCharsets.UTF_8);
         } catch (IOException exception) {
