@@ -1,9 +1,5 @@
 package io.jenkins.plugins.prism;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -11,6 +7,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The immutable index of a {@link SourceStore}: maps the paths and aliases of the stored files to their
@@ -20,10 +21,11 @@ import java.util.TreeMap;
  */
 final class SourceIndex {
     private static final int VERSION = 1;
-    private static final ObjectMapper MAPPER = new ObjectMapper()
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-            .configure(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES, false)
-            .enable(SerializationFeature.INDENT_OUTPUT);
+    private static final ObjectMapper MAPPER = JsonMapper.builder()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+            .enable(SerializationFeature.INDENT_OUTPUT)
+            .build();
     private static final SourceIndex EMPTY_INDEX = new SourceIndex(Map.of());
 
     static SourceIndex empty() {
@@ -58,7 +60,7 @@ final class SourceIndex {
                 }
             }
             return new SourceIndex(files);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalArgumentException("Invalid index of source files", exception);
         }
     }
@@ -164,7 +166,7 @@ final class SourceIndex {
                 .toList();
         try {
             return MAPPER.writeValueAsString(new IndexDto(VERSION, entries));
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Can't serialize index of source files", exception);
         }
     }
