@@ -37,7 +37,6 @@ import jenkins.MasterToSlaveFileCallable;
  *
  * @author Ullrich Hafner
  */
-@SuppressWarnings("PMD.LooseCoupling") // the fields must be serializable
 class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollector.CollectedFiles> {
     @Serial
     private static final long serialVersionUID = -2591474583421047195L;
@@ -46,18 +45,18 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
     private static final int BINARY_CHECK_SIZE = 8 * 1024;
 
     @SuppressWarnings("serial")
-    private final ArrayList<String> requestedFiles;
+    private final List<String> requestedFiles;
 
     @SuppressWarnings("serial")
-    private final HashSet<String> storedFiles;
+    private final Set<String> storedFiles;
 
     private final String sourceCodeEncoding;
 
     @SuppressWarnings("serial")
-    private final HashSet<String> requestedSourceDirectories;
+    private final Set<String> requestedSourceDirectories;
 
     @SuppressWarnings("serial")
-    private final HashSet<String> permittedSourceDirectories;
+    private final Set<String> permittedSourceDirectories;
 
     private final long maximumFileSize;
     private final RemoteOutputStream archive;
