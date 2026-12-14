@@ -37,7 +37,7 @@ import org.apache.commons.lang3.Strings;
  * Usage in a step on the controller:
  * </p>
  * <pre>{@code
- * var files = SourceStore.of(run).collect(workspace, fileNames,
+ * var files = SourceStore.of(run).collect(run, workspace, fileNames,
  *         new CollectOptions.Builder("coverage", id).withSourceCodeEncoding(charset).build(), log);
  * }</pre>
  *
@@ -154,6 +154,23 @@ public final class SourceStore {
         return current.find(fileName)
                 .or(() -> current.find(normalize(fileName)))
                 .or(() -> current.find(Strings.CS.removeStart(normalize(fileName), "./")));
+    }
+
+    /**
+     * Finds the file whose path ends with the specified relative path. This lookup is useful for consumers that know
+     * only the path of a file relative to its source folder, e.g., {@code edu/hm/hafner/Foo.java} for a Java class
+     * that is stored as {@code module/src/main/java/edu/hm/hafner/Foo.java}. The suffix must start at a segment
+     * boundary of the path. An exact match of a path or an alias (see {@link #find(String)}) is preferred. If the
+     * suffix matches several files, then the result is ambiguous and no file is returned.
+     *
+     * @param relativePath
+     *         the relative path of the file
+     *
+     * @return the file, or {@link Optional#empty()} if there is no such file or if the path is ambiguous
+     */
+    public Optional<SourceFile> findBySuffix(final String relativePath) {
+        return find(relativePath)
+                .or(() -> index.get().findBySuffix(Strings.CS.removeStart(normalize(relativePath), "./")));
     }
 
     private static String normalize(final String fileName) {

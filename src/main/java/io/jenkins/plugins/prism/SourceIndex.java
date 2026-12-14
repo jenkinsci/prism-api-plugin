@@ -1,5 +1,6 @@
 package io.jenkins.plugins.prism;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -75,14 +76,23 @@ final class SourceIndex {
 
     private final Map<String, SourceFile> files;
     private final Map<String, String> aliases;
+    private final Map<String, List<SourceFile>> filesByName;
 
     private SourceIndex(final Map<String, SourceFile> files) {
         this.files = Collections.unmodifiableMap(new TreeMap<>(files));
         var aliasMap = new HashMap<String, String>();
+        var nameMap = new HashMap<String, List<SourceFile>>();
         for (SourceFile file : files.values()) {
             file.getAliases().forEach(alias -> aliasMap.putIfAbsent(alias, file.getPath()));
+            nameMap.computeIfAbsent(getFileName(file.getPath()), key -> new ArrayList<>())
+                    .add(file);
         }
         aliases = Map.copyOf(aliasMap);
+        filesByName = Map.copyOf(nameMap);
+    }
+
+    private static String getFileName(final String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
     }
 
     /**
@@ -95,6 +105,35 @@ final class SourceIndex {
      */
     Optional<SourceFile> find(final String fileName) {
         return get(fileName).or(() -> Optional.ofNullable(aliases.get(fileName)).flatMap(this::get));
+    }
+
+    /**
+     * Finds the file whose path ends with the specified relative path. The suffix must start at a segment boundary
+     * of the path, i.e., {@code edu/hm/Foo.java} matches {@code module/src/main/java/edu/hm/Foo.java} but not
+     * {@code module/src/main/java/xedu/hm/Foo.java}. If several files match, then the result is ambiguous and no
+     * file is returned.
+     *
+     * @param suffix
+     *         the relative path to look for
+     *
+     * @return the file, or {@link Optional#empty()} if there is no such file or if the suffix is ambiguous
+     */
+    Optional<SourceFile> findBySuffix(final String suffix) {
+        if (suffix.isEmpty() || suffix.startsWith("/") || suffix.endsWith("/")) {
+            return Optional.empty();
+        }
+        var matches = filesByName.getOrDefault(getFileName(suffix), List.of()).stream()
+                .filter(file -> isSuffix(file.getPath(), suffix))
+                .limit(2)
+                .toList();
+        if (matches.size() == 1) {
+            return Optional.of(matches.get(0));
+        }
+        return Optional.empty();
+    }
+
+    private static boolean isSuffix(final String path, final String suffix) {
+        return path.equals(suffix) || path.endsWith("/" + suffix);
     }
 
     Optional<SourceFile> get(final String path) {

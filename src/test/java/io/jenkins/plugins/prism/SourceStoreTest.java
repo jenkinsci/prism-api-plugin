@@ -113,6 +113,62 @@ class SourceStoreTest {
     }
 
     /**
+     * Verifies that files are found by a unique suffix of their path that starts at a segment boundary.
+     *
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    void shouldFindFilesBySuffix(@TempDir final Path workspace, @TempDir final Path build) throws Exception {
+        var hello = "module/" + JAVA_FILE;
+        var other = "other/src/main/java/edu/hm/Other.java";
+        var prefixed = "module/src/main/java/xedu/hm/World.java";
+        write(workspace, hello, JAVA_CONTENT);
+        write(workspace, other, JAVA_CONTENT);
+        write(workspace, prefixed, JAVA_CONTENT);
+
+        var store = SourceStore.of(build);
+        collect(store, workspace, options("metrics", ""), hello, other, prefixed);
+
+        assertThat(store.findBySuffix("edu/hm/Other.java"))
+                .map(SourceFile::getPath)
+                .contains(other);
+        assertThat(store.findBySuffix("./edu/hm/Other.java"))
+                .map(SourceFile::getPath)
+                .contains(other);
+        assertThat(store.findBySuffix("edu\\hm\\Other.java"))
+                .map(SourceFile::getPath)
+                .contains(other);
+        assertThat(store.findBySuffix("Other.java")).map(SourceFile::getPath).contains(other);
+        assertThat(store.findBySuffix(other)).map(SourceFile::getPath).contains(other);
+        assertThat(store.findBySuffix("edu/hm/Hello.java"))
+                .map(SourceFile::getPath)
+                .contains(hello);
+
+        assertThat(store.findBySuffix("edu/hm/World.java")).isEmpty();
+        assertThat(store.findBySuffix("hm/Other")).isEmpty();
+        assertThat(store.findBySuffix("m/Other.java")).isEmpty();
+        assertThat(store.findBySuffix("")).isEmpty();
+        assertThat(store.findBySuffix("/edu/hm/Other.java")).isEmpty();
+        assertThat(store.findBySuffix("edu/hm/")).isEmpty();
+        assertThat(store.find("edu/hm/Other.java")).isEmpty();
+
+        var duplicate = "other/src/main/java/edu/hm/Hello.java";
+        write(workspace, duplicate, JAVA_CONTENT);
+        collect(store, workspace, options("metrics", ""), duplicate);
+
+        assertThat(store.findBySuffix("edu/hm/Hello.java")).isEmpty();
+        assertThat(store.findBySuffix("module/src/main/java/edu/hm/Hello.java"))
+                .map(SourceFile::getPath)
+                .contains(hello);
+    }
+
+    /**
      * Verifies that binary files, files that are too large, and files outside the workspace are skipped.
      *
      * @param workspace
