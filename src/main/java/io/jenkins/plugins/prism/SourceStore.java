@@ -82,9 +82,16 @@ public final class SourceStore {
         return of(run.getRootDir().toPath());
     }
 
-    @VisibleForTesting
+    /**
+     * Returns the source store of the build with the specified build folder.
+     *
+     * @param buildFolder
+     *         the root folder of the build, see {@link Run#getRootDir()}
+     *
+     * @return the source store of the build
+     */
     @SuppressWarnings("PMD.ShortMethodName")
-    static SourceStore of(final Path buildFolder) {
+    public static SourceStore of(final Path buildFolder) {
         var folder = buildFolder.toAbsolutePath().normalize().resolve(FOLDER);
         STORES_LOCK.lock();
         try {
