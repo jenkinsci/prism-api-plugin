@@ -6,6 +6,7 @@ import edu.hm.hafner.util.PackageDetectorFactory;
 import edu.hm.hafner.util.PathUtil;
 import hudson.remoting.RemoteOutputStream;
 import hudson.remoting.VirtualChannel;
+import io.jenkins.plugins.util.ValidationUtilities;
 import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -73,7 +74,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
      * @param storedFiles
      *         the paths of the files that are already stored, these files are resolved but not transferred again
      * @param sourceCodeEncoding
-     *         the encoding of the files
+     *         the name of the encoding of the files, resolved on the agent
      * @param requestedSourceDirectories
      *         the source directories requested by the consumer
      * @param permittedSourceDirectories
@@ -87,7 +88,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
     AgentSourceCollector(
             final List<String> requestedFiles,
             final Set<String> storedFiles,
-            final Charset sourceCodeEncoding,
+            final String sourceCodeEncoding,
             final Set<String> requestedSourceDirectories,
             final Set<String> permittedSourceDirectories,
             final long maximumFileSize,
@@ -96,7 +97,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
 
         this.requestedFiles = new ArrayList<>(requestedFiles);
         this.storedFiles = new HashSet<>(storedFiles);
-        this.sourceCodeEncoding = sourceCodeEncoding.name();
+        this.sourceCodeEncoding = sourceCodeEncoding;
         this.requestedSourceDirectories = new HashSet<>(requestedSourceDirectories);
         this.permittedSourceDirectories = new HashSet<>(permittedSourceDirectories);
         this.maximumFileSize = maximumFileSize;
@@ -187,7 +188,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
             log.logError("- '%s': skipped, the file is larger than %d bytes", file, maximumFileSize);
             return Optional.empty();
         }
-        var decoder = Charset.forName(sourceCodeEncoding)
+        var decoder = getCharset()
                 .newDecoder()
                 .onMalformedInput(CodingErrorAction.REPLACE)
                 .onUnmappableCharacter(CodingErrorAction.REPLACE);
@@ -219,9 +220,19 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
         return false;
     }
 
+    /**
+     * Resolves the encoding on the agent: if the name is blank or not supported, then the default encoding of the
+     * agent is used.
+     *
+     * @return the encoding of the source code files
+     */
+    private Charset getCharset() {
+        return new ValidationUtilities().getCharset(sourceCodeEncoding);
+    }
+
     private String detectPackage(final Path file) {
         return PackageDetectorFactory.createPackageDetectors()
-                .detectPackageName(file.toString(), Charset.forName(sourceCodeEncoding))
+                .detectPackageName(file.toString(), getCharset())
                 .orElse("");
     }
 

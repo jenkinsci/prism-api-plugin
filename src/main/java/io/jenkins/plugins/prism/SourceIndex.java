@@ -108,6 +108,35 @@ final class SourceIndex {
     }
 
     /**
+     * Finds the file with the specified path or alias that has been requested by the specified consumer. In contrast
+     * to {@link #find(String)}, files of other consumers are ignored: an alias of another consumer might refer to a
+     * different file in the workspace. If an alias matches several files of the consumer, then the result is
+     * ambiguous and no file is returned.
+     *
+     * @param fileName
+     *         the path or alias of the file
+     * @param consumer
+     *         the consumer that requested the file
+     *
+     * @return the file, or {@link Optional#empty()} if there is no such file
+     */
+    Optional<SourceFile> find(final String fileName, final String consumer) {
+        var byPath = get(fileName).filter(file -> file.getConsumers().contains(consumer));
+        if (byPath.isPresent()) {
+            return byPath;
+        }
+        var matches = files.values().stream()
+                .filter(file -> file.getConsumers().contains(consumer))
+                .filter(file -> file.getAliases().contains(fileName))
+                .limit(2)
+                .toList();
+        if (matches.size() == 1) {
+            return Optional.of(matches.get(0));
+        }
+        return Optional.empty();
+    }
+
+    /**
      * Finds the file whose path ends with the specified relative path. The suffix must start at a segment boundary
      * of the path, i.e., {@code edu/hm/Foo.java} matches {@code module/src/main/java/edu/hm/Foo.java} but not
      * {@code module/src/main/java/xedu/hm/Foo.java}. If several files match, then the result is ambiguous and no

@@ -164,6 +164,44 @@ public final class SourceStore {
                 .filter(this::isReadable);
     }
 
+    /**
+     * Finds the file with the specified name that has been requested by the specified consumer. The name is either
+     * the path of the file in the store (see {@link SourceFile#getPath()}) or one of the file names that have been
+     * reported by the consumer (see {@link SourceFile#getAliases()}). In contrast to {@link #find(String)}, the files
+     * of other consumers are ignored: an alias of another consumer might refer to a different file in the workspace
+     * (e.g., if the source directories are different). Files whose content has been deleted (or can't be read) are
+     * not returned.
+     *
+     * @param fileName
+     *         the name of the file
+     * @param consumer
+     *         the consumer that requested the file, see {@link CollectOptions#getConsumer()}
+     *
+     * @return the file, or {@link Optional#empty()} if the consumer did not store such a file
+     */
+    public Optional<SourceFile> find(final String fileName, final String consumer) {
+        var current = index.get();
+        return current.find(fileName, consumer)
+                .or(() -> current.find(normalize(fileName), consumer))
+                .or(() -> current.find(Strings.CS.removeStart(normalize(fileName), "./"), consumer))
+                .filter(this::isReadable);
+    }
+
+    /**
+     * Returns whether the store contains at least one readable file that has been requested by the specified
+     * consumer.
+     *
+     * @param consumer
+     *         the consumer that requested the files, see {@link CollectOptions#getConsumer()}
+     *
+     * @return {@code true} if there is a readable file of the consumer, {@code false} otherwise
+     */
+    public boolean hasFiles(final String consumer) {
+        return getFiles().stream()
+                .filter(file -> file.getConsumers().contains(consumer))
+                .anyMatch(this::isReadable);
+    }
+
     private boolean isReadable(final SourceFile file) {
         return Files.isReadable(getContentFile(file));
     }

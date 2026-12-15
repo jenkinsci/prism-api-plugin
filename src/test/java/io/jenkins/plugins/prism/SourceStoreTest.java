@@ -655,6 +655,103 @@ class SourceStoreTest {
     }
 
     /**
+     * Verifies that the lookup for a consumer ignores the files and aliases of other consumers.
+     *
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    void shouldFindFilesOfConsumerOnly(@TempDir final Path workspace, @TempDir final Path build) throws Exception {
+        write(workspace, "first/Hello.java", "first");
+        write(workspace, "second/Hello.java", "second");
+        write(workspace, "README.md", "# Readme");
+
+        var store = SourceStore.of(build);
+        var first = collectInSourceDirectory(store, workspace, "warnings", "first");
+        collect(store, workspace, options("warnings", ""), "README.md");
+
+        assertThat(store.find("Hello.java")).contains(first);
+        assertThat(store.find("Hello.java", "coverage")).isEmpty();
+        assertThat(store.find("README.md", "coverage")).isEmpty();
+        assertThat(store.hasFiles("coverage")).isFalse();
+
+        var second = collectInSourceDirectory(store, workspace, "coverage", "second");
+
+        assertThat(store.find("Hello.java", "coverage")).contains(second);
+        assertThat(store.find("second/Hello.java", "coverage")).contains(second);
+        assertThat(store.find(".\\second\\Hello.java", "coverage")).contains(second);
+        assertThat(store.find("Hello.java", "warnings")).contains(first);
+        assertThat(store.find("first/Hello.java", "coverage")).isEmpty();
+        assertThat(store.hasFiles("coverage")).isTrue();
+
+        Files.delete(build.resolve(SourceStore.FOLDER).resolve(StorePaths.getFileName(second.getPath())));
+
+        assertThat(store.find("Hello.java", "coverage")).isEmpty();
+        assertThat(store.hasFiles("coverage")).isFalse();
+        assertThat(store.hasFiles("warnings")).isTrue();
+    }
+
+    /**
+     * Verifies that an alias is ambiguous if it refers to several files of the same consumer.
+     *
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    void shouldNotFindAmbiguousAliasOfConsumer(@TempDir final Path workspace, @TempDir final Path build)
+            throws Exception {
+        write(workspace, "first/Hello.java", "first");
+        write(workspace, "second/Hello.java", "second");
+
+        var store = SourceStore.of(build);
+        collectInSourceDirectory(store, workspace, "coverage", "first");
+        collectInSourceDirectory(store, workspace, "coverage", "second");
+
+        assertThat(store.find("Hello.java", "coverage")).isEmpty();
+        assertThat(store.find("first/Hello.java", "coverage")).isPresent();
+    }
+
+    /**
+     * Verifies that the default encoding of the agent is used if the encoding is blank or not supported.
+     *
+     * @param encoding
+     *         the name of the encoding
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @ParameterizedTest(name = "encoding=''{0}''")
+    @ValueSource(strings = {"", "  ", "no-such-encoding"})
+    void shouldUseDefaultEncodingOfAgent(
+            final String encoding, @TempDir final Path workspace, @TempDir final Path build) throws Exception {
+        var content = "// Grüße aus München\n";
+        Files.writeString(workspace.resolve("umlauts.java"), content, Charset.defaultCharset());
+
+        var store = SourceStore.of(build);
+        var options = new CollectOptions.Builder("coverage", "")
+                .withSourceCodeEncoding(encoding)
+                .build();
+        var files = collect(store, workspace, options, "umlauts.java");
+
+        assertThat(options.getSourceCodeEncoding()).isEqualTo(encoding);
+        assertThat(read(store, files.get("umlauts.java"))).isEqualTo(content);
+    }
+
+    /**
      * Verifies that a file is stored again if its content has been deleted. The metadata of the index is replaced with
      * the metadata of the new content.
      *

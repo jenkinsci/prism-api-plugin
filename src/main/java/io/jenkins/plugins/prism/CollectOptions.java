@@ -14,13 +14,13 @@ import org.apache.commons.lang3.StringUtils;
 @SuppressWarnings("PMD.DataClass")
 public final class CollectOptions {
     private final String consumer;
-    private final Charset sourceCodeEncoding;
+    private final String sourceCodeEncoding;
     private final Set<String> sourceDirectories;
     private final SourceCodeRetention retention;
 
     private CollectOptions(
             final String consumer,
-            final Charset sourceCodeEncoding,
+            final String sourceCodeEncoding,
             final Set<String> sourceDirectories,
             final SourceCodeRetention retention) {
         this.consumer = consumer;
@@ -33,7 +33,13 @@ public final class CollectOptions {
         return consumer;
     }
 
-    public Charset getSourceCodeEncoding() {
+    /**
+     * Returns the name of the encoding of the source code files. The name is resolved on the agent: if the name is
+     * blank or not supported, then the default encoding of the agent is used.
+     *
+     * @return the name of the encoding
+     */
+    public String getSourceCodeEncoding() {
         return sourceCodeEncoding;
     }
 
@@ -50,7 +56,7 @@ public final class CollectOptions {
      */
     public static final class Builder {
         private final String consumer;
-        private Charset sourceCodeEncoding = StandardCharsets.UTF_8;
+        private String sourceCodeEncoding = StandardCharsets.UTF_8.name();
         private Set<String> sourceDirectories = Set.of();
         private SourceCodeRetention retention = SourceCodeRetention.LAST_BUILD;
 
@@ -79,7 +85,22 @@ public final class CollectOptions {
          * @return this builder
          */
         public Builder withSourceCodeEncoding(final Charset encoding) {
-            sourceCodeEncoding = encoding;
+            return withSourceCodeEncoding(encoding.name());
+        }
+
+        /**
+         * Sets the name of the encoding of the source code files. The files are stored in UTF-8. The name is resolved
+         * on the agent: if the name is blank or not supported, then the default encoding of the agent is used. So
+         * consumers should pass the encoding as configured by the user (and not resolve the default encoding on the
+         * controller).
+         *
+         * @param encoding
+         *         the name of the encoding of the source code files on the agent
+         *
+         * @return this builder
+         */
+        public Builder withSourceCodeEncoding(final String encoding) {
+            sourceCodeEncoding = StringUtils.defaultString(encoding);
             return this;
         }
 
