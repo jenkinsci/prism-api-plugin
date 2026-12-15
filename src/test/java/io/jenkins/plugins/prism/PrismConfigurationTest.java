@@ -59,18 +59,18 @@ class PrismConfigurationTest {
         GlobalConfigurationFacade facade = mock(GlobalConfigurationFacade.class);
         PrismConfiguration configuration = new PrismConfiguration(facade);
 
-        assertThat(configuration.getMaximumSourceFileSize()).isEqualTo(5);
-        assertThat(configuration.getMaximumSourceFileSizeInBytes()).isEqualTo(5L * 1024 * 1024);
+        assertThat(configuration.getMaximumSourceFileSize()).isEqualTo(100);
+        assertThat(configuration.getMaximumSourceFileSizeInBytes()).isEqualTo(100L * 1024);
 
         configuration.setMaximumSourceFileSize(12);
         assertThat(configuration.getMaximumSourceFileSize()).isEqualTo(12);
-        assertThat(configuration.getMaximumSourceFileSizeInBytes()).isEqualTo(12L * 1024 * 1024);
+        assertThat(configuration.getMaximumSourceFileSizeInBytes()).isEqualTo(12L * 1024);
         verify(facade).save();
 
         configuration.setMaximumSourceFileSize(0);
-        assertThat(configuration.getMaximumSourceFileSize()).isEqualTo(5);
+        assertThat(configuration.getMaximumSourceFileSize()).isEqualTo(100);
         configuration.setMaximumSourceFileSize(-1);
-        assertThat(configuration.getMaximumSourceFileSize()).isEqualTo(5);
+        assertThat(configuration.getMaximumSourceFileSize()).isEqualTo(100);
     }
 
     @Test

@@ -207,7 +207,7 @@ several steps provide different content for the same path, the first one wins.
 === Global configuration
 
 The maximum size of a source code file is configured in the global configuration of the plugin (section Prism,
-default: 5 MB). Additionally, the global configuration contains the source directories outside the workspace
+in KB, default: 100 KB). Additionally, the global configuration contains the source directories outside the workspace
 that may be used to read source code files.
 
 == Development

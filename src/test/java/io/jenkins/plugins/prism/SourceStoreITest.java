@@ -66,7 +66,7 @@ class SourceStoreITest extends IntegrationTestWithJenkinsPerTest {
     void shouldSkipLargeFiles() throws Exception {
         var agent = createAgent("agent");
         FreeStyleProject project = createFreeStyleProject();
-        createFileInAgentWorkspace(agent, project, "large.txt", "a".repeat(1024 * 1024 + 1));
+        createFileInAgentWorkspace(agent, project, "large.txt", "a".repeat(1024 + 1));
         PrismConfiguration.getInstance().setMaximumSourceFileSize(1);
 
         var build = buildSuccessfully(project);
@@ -81,7 +81,7 @@ class SourceStoreITest extends IntegrationTestWithJenkinsPerTest {
 
         assertThat(files).isEmpty();
         assertThat(log.getErrorMessages())
-                .anySatisfy(message -> assertThat(message).contains("large.txt", "larger than 1048576 bytes"));
+                .anySatisfy(message -> assertThat(message).contains("large.txt", "larger than 1024 bytes"));
     }
 
     private String read(final SourceStore store, final SourceFile file) throws IOException {

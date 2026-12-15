@@ -53,10 +53,10 @@ public class PrismConfiguration extends GlobalConfigurationItem {
 
     private boolean protectSourceCodeByPermission;
 
-    /** The default value of the maximum size of a stored source code file in MB. */
-    static final int DEFAULT_MAXIMUM_SOURCE_FILE_SIZE = 5;
+    /** The default value of the maximum size of a stored source code file in KB. */
+    static final int DEFAULT_MAXIMUM_SOURCE_FILE_SIZE = 100;
 
-    private static final long BYTES_PER_MB = 1024L * 1024L;
+    private static final long BYTES_PER_KB = 1024L;
 
     private int maximumSourceFileSize = DEFAULT_MAXIMUM_SOURCE_FILE_SIZE;
 
@@ -181,10 +181,10 @@ public class PrismConfiguration extends GlobalConfigurationItem {
     }
 
     /**
-     * Returns the maximum size of a source code file (in MB) that will be stored in the build folder. Larger files are
+     * Returns the maximum size of a source code file (in KB) that will be stored in the build folder. Larger files are
      * skipped.
      *
-     * @return the maximum size in MB
+     * @return the maximum size in KB
      */
     public int getMaximumSourceFileSize() {
         return maximumSourceFileSize > 0 ? maximumSourceFileSize : DEFAULT_MAXIMUM_SOURCE_FILE_SIZE;
@@ -197,15 +197,15 @@ public class PrismConfiguration extends GlobalConfigurationItem {
      * @see #getMaximumSourceFileSize()
      */
     public long getMaximumSourceFileSizeInBytes() {
-        return getMaximumSourceFileSize() * BYTES_PER_MB;
+        return getMaximumSourceFileSize() * BYTES_PER_KB;
     }
 
     /**
-     * Sets the maximum size of a source code file (in MB) that will be stored in the build folder. Larger files are
+     * Sets the maximum size of a source code file (in KB) that will be stored in the build folder. Larger files are
      * skipped.
      *
      * @param maximumSourceFileSize
-     *         the maximum size in MB, values that are not positive select the default size
+     *         the maximum size in KB, values that are not positive select the default size
      */
     @DataBoundSetter
     public void setMaximumSourceFileSize(final int maximumSourceFileSize) {
