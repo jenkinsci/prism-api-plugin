@@ -44,6 +44,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
     private static final long serialVersionUID = -2591474583421047195L;
 
     private static final PathUtil PATH_UTIL = new PathUtil();
+    private static final char NUL = '\0';
     private static final int BINARY_CHECK_SIZE = 8 * 1024;
 
     @SuppressWarnings("serial")
@@ -186,22 +187,32 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
             log.logError("- '%s': skipped, the file is larger than %d bytes", file, maximumFileSize);
             return Optional.empty();
         }
-        if (isBinary(bytes)) {
-            log.logError("- '%s': skipped, the file is a binary file", file);
-            return Optional.empty();
-        }
         var decoder = Charset.forName(sourceCodeEncoding)
                 .newDecoder()
                 .onMalformedInput(CodingErrorAction.REPLACE)
                 .onUnmappableCharacter(CodingErrorAction.REPLACE);
         var text = decoder.decode(ByteBuffer.wrap(bytes));
+        if (isBinary(text)) {
+            log.logError("- '%s': skipped, the file is a binary file", file);
+            return Optional.empty();
+        }
         return Optional.of(text.toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    private boolean isBinary(final byte[] content) {
-        int length = Math.min(content.length, BINARY_CHECK_SIZE);
+    /**
+     * Returns whether the decoded content is binary, i.e., contains a NUL character. The check uses the decoded
+     * characters (and not the bytes), so text in encodings like UTF-16 (that contain NUL bytes) is not considered
+     * binary.
+     *
+     * @param content
+     *         the decoded content
+     *
+     * @return {@code true} if the content is binary, {@code false} otherwise
+     */
+    private boolean isBinary(final CharSequence content) {
+        int length = Math.min(content.length(), BINARY_CHECK_SIZE);
         for (int i = 0; i < length; i++) {
-            if (content[i] == 0) {
+            if (content.charAt(i) == NUL) {
                 return true;
             }
         }

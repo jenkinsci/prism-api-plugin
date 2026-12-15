@@ -11,6 +11,7 @@ import hudson.model.Run;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.Reader;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -320,6 +321,37 @@ class SourceStoreTest {
 
         assertThat(read(store, files.get("umlauts.java"))).isEqualTo(content);
         assertThat(files.get("umlauts.java").getSize()).isEqualTo(content.getBytes(StandardCharsets.UTF_8).length);
+    }
+
+    /**
+     * Verifies that files in UTF-16 (that contain NUL bytes) are not considered binary and are stored in UTF-8.
+     *
+     * @param encoding
+     *         the UTF-16 encoding of the file
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"UTF-16", "UTF-16LE", "UTF-16BE"})
+    void shouldStoreUtf16Files(final String encoding, @TempDir final Path workspace, @TempDir final Path build)
+            throws Exception {
+        var charset = Charset.forName(encoding);
+        Files.writeString(workspace.resolve("utf16.java"), JAVA_CONTENT, charset);
+
+        var store = SourceStore.of(build);
+        var options = new CollectOptions.Builder("warnings", "java")
+                .withSourceCodeEncoding(charset)
+                .build();
+        var files = collect(store, workspace, options, "utf16.java");
+
+        assertThat(files).containsOnlyKeys("utf16.java");
+        assertThat(read(store, files.get("utf16.java"))).isEqualTo(JAVA_CONTENT);
+        assertThat(files.get("utf16.java").getPackageName()).isEqualTo("edu.hm");
     }
 
     /**
