@@ -137,6 +137,23 @@ public final class SourceFile {
         return new SourceFile(path, module, packageName, size, contentHash, allAliases, allConsumers);
     }
 
+    /**
+     * Merges the specified file (with the same path) into this file. The aliases and consumers are joined. If the
+     * content hash of the other file differs, then the content has been stored again (since the previous content has
+     * been deleted): in this case, the metadata of the other file is used since it describes the current content.
+     *
+     * @param other
+     *         the file to merge
+     *
+     * @return the merged file
+     */
+    SourceFile merge(final SourceFile other) {
+        if (other.contentHash.isEmpty() || other.contentHash.equals(contentHash)) {
+            return withAliasesAndConsumers(other.aliases, other.consumers);
+        }
+        return other.withAliasesAndConsumers(aliases, consumers);
+    }
+
     SourceFile withoutConsumer(final String consumer) {
         var remaining = new TreeSet<>(consumers);
         remaining.remove(consumer);

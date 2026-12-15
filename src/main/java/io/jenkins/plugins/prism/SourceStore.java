@@ -245,15 +245,17 @@ public final class SourceStore {
             final FilteredLog log)
             throws InterruptedException {
         var configuration = PrismConfiguration.getInstance();
-        var stored = collect(
+        var stored = store(
                 workspace,
                 fileNames,
                 options,
                 configuration.getNormalizedSourceDirectories(),
                 configuration.getMaximumSourceFileSizeInBytes(),
                 log);
-        cleanup(run, options, log);
-        return stored;
+        if (stored.isPresent()) {
+            cleanup(run, options, log);
+        }
+        return stored.orElse(Map.of());
     }
 
     @VisibleForTesting
@@ -265,16 +267,50 @@ public final class SourceStore {
             final long maximumFileSize,
             final FilteredLog log)
             throws InterruptedException {
+        return store(workspace, fileNames, options, permittedDirectories, maximumFileSize, log)
+                .orElse(Map.of());
+    }
+
+    /**
+     * Stores the specified files.
+     *
+     * @param workspace
+     *         the workspace on the agent
+     * @param fileNames
+     *         the names of the files to collect
+     * @param options
+     *         the options
+     * @param permittedDirectories
+     *         the permitted source directories outside the workspace
+     * @param maximumFileSize
+     *         the maximum size of a file in bytes
+     * @param log
+     *         the log
+     *
+     * @return the stored files, mapped by the requested file names, or {@link Optional#empty()} if the index of the
+     *         store could not be written
+     * @throws InterruptedException
+     *         if the user canceled the build
+     */
+    private Optional<Map<String, SourceFile>> store(
+            final FilePath workspace,
+            final Collection<String> fileNames,
+            final CollectOptions options,
+            final Set<String> permittedDirectories,
+            final long maximumFileSize,
+            final FilteredLog log)
+            throws InterruptedException {
         if (options.getRetention() == SourceCodeRetention.NEVER) {
             log.logInfo("Skipping the storage of source code files (retention is NEVER)");
-            return Map.of();
+            return Optional.of(Map.of());
         }
 
         var snapshot = index.get();
         var known = new LinkedHashMap<String, SourceFile>();
         var missing = new ArrayList<String>();
         for (String fileName : Set.copyOf(fileNames)) {
-            snapshot.find(fileName).ifPresentOrElse(file -> known.put(fileName, file), () -> missing.add(fileName));
+            findStoredPath(snapshot, fileName)
+                    .ifPresentOrElse(file -> known.put(fileName, file), () -> missing.add(fileName));
         }
         log.logInfo(
                 "Storing %d source code files for '%s' (%d already stored)",
@@ -284,8 +320,10 @@ public final class SourceStore {
         known.forEach((fileName, file) -> added.add(file.requestedBy(fileName, options.getConsumer())));
         var requested = new HashMap<String, String>();
         if (!missing.isEmpty()) {
-            var storedPaths =
-                    snapshot.getFiles().stream().map(SourceFile::getPath).collect(Collectors.toSet());
+            var storedPaths = snapshot.getFiles().stream()
+                    .filter(this::isReadable)
+                    .map(SourceFile::getPath)
+                    .collect(Collectors.toSet());
             new SourceTransfer(folder, options, permittedDirectories, maximumFileSize, log)
                     .transfer(
                             workspace, missing, storedPaths, path -> index.get().get(path))
@@ -296,39 +334,58 @@ public final class SourceStore {
         }
         known.forEach((fileName, file) -> requested.put(fileName, file.getPath()));
 
-        var updated = commit(added, log);
-        var result = new HashMap<String, SourceFile>();
-        requested.forEach((fileName, path) -> updated.get(path).ifPresent(file -> result.put(fileName, file)));
-        return Map.copyOf(result);
+        return commit(added, log).map(updated -> {
+            var result = new HashMap<String, SourceFile>();
+            requested.forEach((fileName, path) -> updated.get(path).ifPresent(file -> result.put(fileName, file)));
+            return Map.copyOf(result);
+        });
     }
 
-    private SourceIndex commit(final List<SourceFile> files, final FilteredLog log) {
+    /**
+     * Finds an already stored file using the exact path of the file in the store. Aliases are not used here: an
+     * alias of another consumer might be resolved to a different file in the workspace (e.g., if the source
+     * directories are different). Files whose content can't be read are ignored, so they will be transferred again.
+     *
+     * @param snapshot
+     *         the current index
+     * @param fileName
+     *         the requested file name
+     *
+     * @return the stored file
+     */
+    private Optional<SourceFile> findStoredPath(final SourceIndex snapshot, final String fileName) {
+        return snapshot.get(fileName)
+                .or(() -> snapshot.get(normalize(fileName)))
+                .or(() -> snapshot.get(Strings.CS.removeStart(normalize(fileName), "./")))
+                .filter(this::isReadable);
+    }
+
+    private Optional<SourceIndex> commit(final List<SourceFile> files, final FilteredLog log) {
         if (files.isEmpty()) {
-            return index.get();
+            return Optional.of(index.get());
         }
         lock.lock();
         try {
             var updated = index.get().with(files);
-            writeIndex(updated, log);
+            writeIndex(updated);
             index.set(updated);
-            return updated;
+            return Optional.of(updated);
+        } catch (IOException exception) {
+            log.logException(exception, "Can't write the index of the source code files");
+            return Optional.empty();
         } finally {
             lock.unlock();
         }
     }
 
-    private void writeIndex(final SourceIndex updated, final FilteredLog log) {
+    private void writeIndex(final SourceIndex updated) throws IOException {
+        Files.createDirectories(folder);
+        var temp = Files.createTempFile(folder, TEMP_PREFIX, ".json");
         try {
-            Files.createDirectories(folder);
-            var temp = Files.createTempFile(folder, TEMP_PREFIX, ".json");
-            try {
-                Files.writeString(temp, updated.toJson(), StandardCharsets.UTF_8);
-                AtomicFiles.replace(temp, folder.resolve(INDEX));
-            } finally {
-                AtomicFiles.delete(temp);
-            }
-        } catch (IOException exception) {
-            log.logException(exception, "Can't write the index of the source code files");
+            Files.writeString(temp, updated.toJson(), StandardCharsets.UTF_8);
+            AtomicFiles.replace(temp, folder.resolve(INDEX));
+        } finally {
+            AtomicFiles.delete(temp);
         }
     }
 
@@ -369,6 +426,13 @@ public final class SourceStore {
                 return;
             }
             var updated = current.withoutConsumer(consumer);
+            if (updated.isEmpty()) {
+                Files.deleteIfExists(folder.resolve(INDEX));
+            } else {
+                writeIndex(updated);
+            }
+            index.set(updated);
+
             var remaining = updated.getFiles().stream().map(SourceFile::getPath).collect(Collectors.toSet());
             int deleted = 0;
             for (SourceFile file : current.getFiles()) {
@@ -378,13 +442,11 @@ public final class SourceStore {
                 }
             }
             if (updated.isEmpty()) {
-                AtomicFiles.delete(folder.resolve(INDEX));
                 AtomicFiles.deleteFolderIfEmpty(folder);
-            } else {
-                writeIndex(updated, log);
             }
-            index.set(updated);
             log.logInfo("Deleted %d source code files of build %s", deleted, buildName);
+        } catch (IOException exception) {
+            log.logException(exception, "Can't remove the source code files of build %s", buildName);
         } finally {
             lock.unlock();
         }

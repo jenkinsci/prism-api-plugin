@@ -1,12 +1,14 @@
 package io.jenkins.plugins.prism;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 import edu.hm.hafner.util.FilteredLog;
 import edu.hm.hafner.util.PathUtil;
 import hudson.FilePath;
 import hudson.model.Run;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +24,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -577,6 +581,227 @@ class SourceStoreTest {
     @ValueSource(strings = {"Hello.java", "src/main/java/Hello.java", ".github/workflows/ci.yml", "/permitted/A.java"})
     void shouldAcceptValidPaths(final String path) {
         assertThat(StorePaths.isValidPath(path, Set.of("/permitted"))).isTrue();
+    }
+
+    /**
+     * Verifies that an alias of another consumer is not reused: the same relative file name is resolved in the source
+     * directories of each consumer.
+     *
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    void shouldNotReuseAliasesOfOtherConsumers(@TempDir final Path workspace, @TempDir final Path build)
+            throws Exception {
+        write(workspace, "first/Hello.java", "first");
+        write(workspace, "second/Hello.java", "second");
+
+        var store = SourceStore.of(build);
+        var first = collectInSourceDirectory(store, workspace, "warnings", "first");
+        var second = collectInSourceDirectory(store, workspace, "coverage", "second");
+
+        assertThat(first.getPath()).isEqualTo("first/Hello.java");
+        assertThat(read(store, first)).isEqualTo("first");
+        assertThat(second.getPath()).isEqualTo("second/Hello.java");
+        assertThat(read(store, second)).isEqualTo("second");
+    }
+
+    private SourceFile collectInSourceDirectory(
+            final SourceStore store, final Path workspace, final String consumer, final String directory)
+            throws InterruptedException {
+        var options = new CollectOptions.Builder(consumer, "")
+                .withSourceDirectories(Set.of(directory))
+                .build();
+        var files = collect(store, workspace, options, "Hello.java");
+        assertThat(files).containsOnlyKeys("Hello.java");
+        return files.get("Hello.java");
+    }
+
+    /**
+     * Verifies that a file is stored again if its content has been deleted. The metadata of the index is replaced with
+     * the metadata of the new content.
+     *
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    void shouldStoreDeletedContentAgain(@TempDir final Path workspace, @TempDir final Path build) throws Exception {
+        write(workspace, JAVA_FILE, JAVA_CONTENT);
+
+        var store = SourceStore.of(build);
+        var old = collect(store, workspace, options("warnings", "java"), JAVA_FILE)
+                .get(JAVA_FILE);
+        Files.delete(build.resolve(SourceStore.FOLDER).resolve(StorePaths.getFileName(JAVA_FILE)));
+        write(workspace, JAVA_FILE, "changed");
+
+        var files = collect(store, workspace, options("coverage", ""), JAVA_FILE);
+
+        var stored = files.get(JAVA_FILE);
+        assertThat(read(store, stored)).isEqualTo("changed");
+        assertThat(stored.getSize()).isEqualTo("changed".length());
+        assertThat(stored.getContentHash()).isNotEqualTo(old.getContentHash());
+        assertThat(stored.getConsumers()).containsExactly("coverage", "warnings:java");
+        assertThat(store.find(JAVA_FILE)).contains(stored);
+    }
+
+    /**
+     * Verifies that no files are returned (and the snapshot of the index is not changed) if the index can't be
+     * written.
+     *
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    void shouldReportFailureIfIndexCannotBeWritten(@TempDir final Path workspace, @TempDir final Path build)
+            throws Exception {
+        write(workspace, JAVA_FILE, JAVA_CONTENT);
+        write(build, SourceStore.FOLDER + "/" + SourceStore.INDEX + "/blocked", "blocked");
+
+        var store = SourceStore.of(build);
+        var log = new FilteredLog("Errors");
+        var files = store.collect(
+                new FilePath(workspace.toFile()),
+                List.of(JAVA_FILE),
+                options("warnings", "java"),
+                Set.of(),
+                MAX_SIZE,
+                log);
+
+        assertThat(files).isEmpty();
+        assertThat(store.isEmpty()).isTrue();
+        assertThat(log.getErrorMessages()).contains("Can't write the index of the source code files");
+    }
+
+    /**
+     * Verifies that the files of a consumer are not removed if the index can't be written.
+     *
+     * @param workspace
+     *         the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    void shouldKeepFilesIfIndexCannotBeWrittenOnRemoval(@TempDir final Path workspace, @TempDir final Path build)
+            throws Exception {
+        write(workspace, JAVA_FILE, JAVA_CONTENT);
+        write(workspace, "README.md", "# Readme");
+
+        var store = SourceStore.of(build);
+        collect(store, workspace, options("warnings", "java"), JAVA_FILE, "README.md");
+        collect(store, workspace, options("coverage", ""), JAVA_FILE);
+        var folder = build.resolve(SourceStore.FOLDER);
+        Files.delete(folder.resolve(SourceStore.INDEX));
+        write(folder, SourceStore.INDEX + "/blocked", "blocked");
+
+        var log = new FilteredLog("Errors");
+        store.removeConsumer("warnings:java", "#1", log);
+
+        assertThat(store.getFiles()).hasSize(2);
+        assertThat(folder.resolve(StorePaths.getFileName("README.md"))).exists();
+        assertThat(log.getErrorMessages()).contains("Can't remove the source code files of build #1");
+    }
+
+    /**
+     * Verifies that files are stored relative to the workspace if the workspace is a symbolic link and the file is
+     * referenced using the real path of the workspace.
+     *
+     * @param root
+     *         the folder that contains the workspace and the link
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void shouldStoreFilesOfLinkedWorkspaceRelative(@TempDir final Path root, @TempDir final Path build)
+            throws Exception {
+        var workspace = Files.createDirectories(root.resolve("workspace"));
+        var file = write(workspace, JAVA_FILE, JAVA_CONTENT);
+        var link = Files.createSymbolicLink(root.resolve("link"), workspace);
+
+        var store = SourceStore.of(build);
+        var absolute = PATH_UTIL.getAbsolutePath(file.toRealPath());
+        var files = collect(store, link, options("warnings", "java"), absolute);
+
+        assertThat(files).containsOnlyKeys(absolute);
+        assertThat(files.get(absolute).getPath()).isEqualTo(JAVA_FILE);
+    }
+
+    /**
+     * Verifies that files of the agent that have not been requested, or that are reported several times, are
+     * skipped.
+     *
+     * @param build
+     *         the build folder
+     */
+    @Test
+    void shouldSkipUnexpectedFilesOfAgent(@TempDir final Path build) {
+        var log = new FilteredLog("Errors");
+        var transfer = new SourceTransfer(build, options("warnings", "java"), Set.of(), MAX_SIZE, log);
+
+        var accepted = transfer.filterRequested(
+                List.of("A.java", "B.java"),
+                List.of(
+                        collected("A.java", 0),
+                        collected("A.java", 1),
+                        collected("C.java", 2),
+                        collected("B.java", 3)));
+
+        assertThat(accepted)
+                .extracting(AgentSourceCollector.CollectedFile::requested)
+                .containsExactly("A.java", "B.java");
+        assertThat(accepted)
+                .extracting(AgentSourceCollector.CollectedFile::entry)
+                .containsExactly(0, 3);
+        assertThat(log.getErrorMessages())
+                .contains(
+                        "- skipping unexpected file 'A.java' of the agent",
+                        "- skipping unexpected file 'C.java' of the agent");
+    }
+
+    private AgentSourceCollector.CollectedFile collected(final String fileName, final int entry) {
+        return new AgentSourceCollector.CollectedFile(fileName, fileName, entry, "", "");
+    }
+
+    /**
+     * Verifies that the archive of the agent is limited.
+     *
+     * @throws IOException
+     *         if the test fails
+     */
+    @Test
+    void shouldLimitArchiveOfAgent() throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var output = new SourceTransfer.LimitedOutputStream(bytes, 3)) {
+            output.write(new byte[] {1, 2});
+            output.write(3);
+            assertThat(output.isExceeded()).isFalse();
+            assertThatThrownBy(() -> output.write(4))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("limit of 3 bytes");
+            assertThat(output.isExceeded()).isTrue();
+        }
+        assertThat(bytes.toByteArray()).containsExactly(1, 2, 3);
     }
 
     private Map<String, SourceFile> collect(

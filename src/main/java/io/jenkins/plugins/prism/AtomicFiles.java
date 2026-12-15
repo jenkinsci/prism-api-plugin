@@ -31,31 +31,34 @@ final class AtomicFiles {
      * @param target
      *         the target
      *
+     * @return {@code true} if the file has been moved to the target, {@code false} if the target already existed
      * @throws IOException
      *         if the file can't be moved
      */
-    static void moveIfAbsent(final Path source, final Path target) throws IOException {
+    static boolean moveIfAbsent(final Path source, final Path target) throws IOException {
         try {
             Files.createLink(target, source);
+            return true;
         } catch (FileAlreadyExistsException exception) {
-            // another thread was faster, the first file wins
+            return false; // another thread was faster, the first file wins
         } catch (UnsupportedOperationException | FileSystemException exception) {
-            moveWithoutReplace(source, target);
+            return moveWithoutReplace(source, target);
         } finally {
             delete(source);
         }
     }
 
-    private static void moveWithoutReplace(final Path source, final Path target) throws IOException {
+    private static boolean moveWithoutReplace(final Path source, final Path target) throws IOException {
         try {
             Files.move(source, target);
+            return true;
         } catch (FileAlreadyExistsException exception) {
-            // another thread was faster, the first file wins
+            return false; // another thread was faster, the first file wins
         } catch (IOException exception) {
             if (Files.notExists(target)) {
                 throw exception;
             }
-            // another thread is just creating the target, the first file wins
+            return false; // another thread is just creating the target, the first file wins
         }
     }
 

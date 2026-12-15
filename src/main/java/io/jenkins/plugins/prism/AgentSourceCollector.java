@@ -18,6 +18,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -130,9 +131,14 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
             context.files.add(new CollectedFile(requested, path, CollectedFile.NO_CONTENT, "", ""));
             return;
         }
-        var content = readContent(requested, file, context.log);
+        var content = readContent(requested, file.real(), context.log);
         if (content.isEmpty()) {
             context.skipped++;
+            return;
+        }
+        if (!context.isUnchanged(file)) {
+            context.log.logError("- '%s': skipped, the file has been replaced while reading", requested);
+            context.notPermitted++;
             return;
         }
         int entry = context.entries.size();
@@ -141,7 +147,11 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
         zip.closeEntry();
         context.entries.put(path, entry);
         context.files.add(new CollectedFile(
-                requested, path, entry, context.moduleDetector.guessModuleName(file.toString()), detectPackage(file)));
+                requested,
+                path,
+                entry,
+                context.moduleDetector.guessModuleName(file.path().toString()),
+                detectPackage(file.real())));
         context.transferred++;
     }
 
@@ -154,13 +164,29 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
         }
     }
 
+    /**
+     * Reads the content of the specified file. The file is opened only once (without following symbolic links), the
+     * size and binary checks are based on the bytes that have been read.
+     *
+     * @param file
+     *         the real path of the file (without symbolic links)
+     * @param log
+     *         the log
+     *
+     * @return the content of the file in UTF-8
+     * @throws IOException
+     *         if the file can't be read
+     */
     private Optional<byte[]> readContent(final Path file, final FilteredLog log) throws IOException {
-        long size = Files.size(file);
-        if (size > maximumFileSize) {
-            log.logError("- '%s': skipped, the file is larger than %d bytes (%d bytes)", file, maximumFileSize, size);
+        byte[] bytes;
+        try (InputStream stream = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            bytes = stream.readNBytes(Math.toIntExact(Math.min(maximumFileSize + 1, Integer.MAX_VALUE - 8)));
+        }
+        if (bytes.length > maximumFileSize) {
+            log.logError("- '%s': skipped, the file is larger than %d bytes", file, maximumFileSize);
             return Optional.empty();
         }
-        if (isBinary(file)) {
+        if (isBinary(bytes)) {
             log.logError("- '%s': skipped, the file is a binary file", file);
             return Optional.empty();
         }
@@ -168,20 +194,18 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
                 .newDecoder()
                 .onMalformedInput(CodingErrorAction.REPLACE)
                 .onUnmappableCharacter(CodingErrorAction.REPLACE);
-        var text = decoder.decode(ByteBuffer.wrap(Files.readAllBytes(file)));
+        var text = decoder.decode(ByteBuffer.wrap(bytes));
         return Optional.of(text.toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    private boolean isBinary(final Path file) throws IOException {
-        try (InputStream stream = Files.newInputStream(file)) {
-            var header = stream.readNBytes(BINARY_CHECK_SIZE);
-            for (byte b : header) {
-                if (b == 0) {
-                    return true;
-                }
+    private boolean isBinary(final byte[] content) {
+        int length = Math.min(content.length, BINARY_CHECK_SIZE);
+        for (int i = 0; i < length; i++) {
+            if (content[i] == 0) {
+                return true;
             }
-            return false;
         }
+        return false;
     }
 
     private String detectPackage(final Path file) {
@@ -255,11 +279,12 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
          *
          * @return the resolved file
          */
-        Optional<Path> resolve(final String fileName) {
+        Optional<ResolvedFile> resolve(final String fileName) {
             for (Path candidate : getCandidates(fileName)) {
                 if (Files.isRegularFile(candidate)) {
-                    if (isPermitted(candidate)) {
-                        return Optional.of(candidate);
+                    var real = toRealPath(candidate);
+                    if (isPermitted(real)) {
+                        return Optional.of(new ResolvedFile(candidate, real));
                     }
                     log.logError("- '%s': skipped, the file is not part of the workspace", fileName);
                     notPermitted++;
@@ -287,28 +312,56 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
             return candidates;
         }
 
-        private boolean isPermitted(final Path file) {
-            var real = toRealPath(file);
+        private boolean isPermitted(final Path real) {
             return real.startsWith(realWorkspace)
                     || realPermittedDirectories.stream().anyMatch(real::startsWith);
         }
 
         /**
+         * Returns whether the specified file still resolves to the same permitted real path, i.e., no symbolic link
+         * has been placed into the path of the file while the file has been read.
+         *
+         * @param file
+         *         the file to check
+         *
+         * @return {@code true} if the file is unchanged, {@code false} otherwise
+         */
+        boolean isUnchanged(final ResolvedFile file) {
+            var real = toRealPath(file.path());
+            return real.equals(file.real()) && isPermitted(real);
+        }
+
+        /**
          * Returns the path of the file in the store: the path relative to the workspace if the file is part of the
-         * workspace, otherwise the absolute path.
+         * workspace (also if the workspace is a symbolic link and the file has been referenced using the real path of
+         * the workspace), otherwise the absolute path.
          *
          * @param file
          *         the file
          *
          * @return the path in the store
          */
-        String toStorePath(final Path file) {
-            if (file.startsWith(workspace)) {
-                return PATH_UTIL.getRelativePath(workspace.relativize(file));
+        String toStorePath(final ResolvedFile file) {
+            var path = file.path();
+            if (path.startsWith(workspace)) {
+                return PATH_UTIL.getRelativePath(workspace.relativize(path));
             }
-            return PATH_UTIL.getAbsolutePath(file);
+            if (path.startsWith(realWorkspace)) {
+                return PATH_UTIL.getRelativePath(realWorkspace.relativize(path));
+            }
+            return PATH_UTIL.getAbsolutePath(path);
         }
     }
+
+    /**
+     * A file that has been resolved in the workspace or in a permitted directory.
+     *
+     * @param path
+     *         the resolved path of the file (that might contain symbolic links)
+     * @param real
+     *         the real path of the file (without symbolic links)
+     */
+    private record ResolvedFile(Path path, Path real) {}
 
     /**
      * A file that has been resolved on the agent.

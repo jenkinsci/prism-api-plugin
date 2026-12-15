@@ -153,8 +153,9 @@ final class SourceIndex {
     }
 
     /**
-     * Returns a new index that additionally contains the specified files. Files that are already part of this index
-     * are not replaced (the first file wins), only their aliases and consumers are merged.
+     * Returns a new index that additionally contains the specified files. The aliases and consumers of files that are
+     * already part of this index are merged. The metadata of an existing file is replaced only if the content has
+     * been stored again with a different hash (see {@link SourceFile#merge(SourceFile)}).
      *
      * @param additionalFiles
      *         the files to add
@@ -164,10 +165,7 @@ final class SourceIndex {
     SourceIndex with(final Collection<SourceFile> additionalFiles) {
         var merged = new TreeMap<>(files);
         for (SourceFile file : additionalFiles) {
-            merged.merge(
-                    file.getPath(),
-                    file,
-                    (existing, added) -> existing.withAliasesAndConsumers(added.getAliases(), added.getConsumers()));
+            merged.merge(file.getPath(), file, SourceFile::merge);
         }
         return new SourceIndex(merged);
     }
