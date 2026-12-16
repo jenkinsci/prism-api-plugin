@@ -6,6 +6,7 @@ import hudson.util.ListBoxModel;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.function.Consumer;
 import org.apache.commons.io.FileUtils;
 import org.jvnet.localizer.LocaleProvider;
 import org.jvnet.localizer.Localizable;
@@ -61,32 +62,59 @@ public enum SourceCodeRetention {
      *         logger
      */
     public void cleanup(final Run<?, ?> build, final String directory, final FilteredLog log) {
-        cleanupStrategy.clean(build, directory, log);
+        cleanupPreviousBuilds(build, previous -> deleteDirectory(previous, directory, log), log);
+    }
+
+    /**
+     * Invokes the specified cleanup action for all previous completed builds, if this retention strategy requires
+     * deleting the source code files of previous builds. Otherwise, nothing is deleted.
+     *
+     * @param build
+     *         the current build, the action is invoked for all previous completed builds of this build
+     * @param cleanup
+     *         the action that deletes the source code files of a previous build
+     * @param log
+     *         logger
+     */
+    void cleanupPreviousBuilds(final Run<?, ?> build, final Consumer<Run<?, ?>> cleanup, final FilteredLog log) {
+        cleanupStrategy.clean(build, cleanup, log);
+    }
+
+    /**
+     * Deletes the specified directory of the build that contains source code files.
+     *
+     * @param build
+     *         the build
+     * @param directory
+     *         the directory, where the source code files are stored within the build
+     * @param log
+     *         logger
+     */
+    static void deleteDirectory(final Run<?, ?> build, final String directory, final FilteredLog log) {
+        Path sourcesFolder = build.getRootDir().toPath().resolve(directory);
+        if (Files.exists(sourcesFolder)) {
+            try {
+                FileUtils.deleteDirectory(sourcesFolder.toFile());
+                log.logInfo("Deleting source code files of build " + build.getDisplayName());
+            } catch (IOException exception) {
+                log.logException(exception, "Could not delete source code files of build " + build.getDisplayName());
+            }
+        }
     }
 
     static class Cleanup {
-        void clean(final Run<?, ?> build, final String directory, final FilteredLog log) {
+        void clean(final Run<?, ?> build, final Consumer<Run<?, ?>> cleanup, final FilteredLog log) {
             log.logInfo("Skipping cleaning of source code files in old builds");
         }
     }
 
     static class CleanupOldBuilds extends Cleanup {
         @Override
-        void clean(final Run<?, ?> currentBuild, final String directory, final FilteredLog log) {
+        void clean(final Run<?, ?> currentBuild, final Consumer<Run<?, ?>> cleanup, final FilteredLog log) {
             for (Run<?, ?> build = currentBuild.getPreviousCompletedBuild();
                     build != null;
                     build = build.getPreviousCompletedBuild()) {
-                Path buildDir = build.getRootDir().toPath();
-                Path sourcesFolder = buildDir.resolve(directory);
-                if (Files.exists(sourcesFolder)) {
-                    try {
-                        FileUtils.deleteDirectory(sourcesFolder.toFile());
-                        log.logInfo("Deleting source code files of build " + build.getDisplayName());
-                    } catch (IOException exception) {
-                        log.logException(
-                                exception, "Could not delete source code files of build " + build.getDisplayName());
-                    }
-                }
+                cleanup.accept(build);
             }
         }
     }

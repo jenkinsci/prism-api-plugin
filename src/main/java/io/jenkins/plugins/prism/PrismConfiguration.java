@@ -53,6 +53,13 @@ public class PrismConfiguration extends GlobalConfigurationItem {
 
     private boolean protectSourceCodeByPermission;
 
+    /** The default value of the maximum size of a stored source code file in KB. */
+    static final int DEFAULT_MAXIMUM_SOURCE_FILE_SIZE = 100;
+
+    private static final long BYTES_PER_KB = 1024L;
+
+    private int maximumSourceFileSize = DEFAULT_MAXIMUM_SOURCE_FILE_SIZE;
+
     /**
      * Creates the global configuration of source code directories and loads the initial values from the corresponding
      * XML file.
@@ -160,6 +167,50 @@ public class PrismConfiguration extends GlobalConfigurationItem {
     @DataBoundSetter
     public void setProtectSourceCodeByPermission(final boolean protectSourceCodeByPermission) {
         this.protectSourceCodeByPermission = protectSourceCodeByPermission;
+
+        save();
+    }
+
+    /**
+     * Returns the normalized absolute paths of the permitted source code directories.
+     *
+     * @return the permitted source code directories
+     */
+    public Set<String> getNormalizedSourceDirectories() {
+        return Set.copyOf(normalizedSourceDirectories);
+    }
+
+    /**
+     * Returns the maximum size of a source code file (in KB) that will be stored in the build folder. Larger files are
+     * skipped.
+     *
+     * @return the maximum size in KB
+     */
+    public int getMaximumSourceFileSize() {
+        return maximumSourceFileSize > 0 ? maximumSourceFileSize : DEFAULT_MAXIMUM_SOURCE_FILE_SIZE;
+    }
+
+    /**
+     * Returns the maximum size of a source code file in bytes.
+     *
+     * @return the maximum size in bytes
+     * @see #getMaximumSourceFileSize()
+     */
+    public long getMaximumSourceFileSizeInBytes() {
+        return getMaximumSourceFileSize() * BYTES_PER_KB;
+    }
+
+    /**
+     * Sets the maximum size of a source code file (in KB) that will be stored in the build folder. Larger files are
+     * skipped.
+     *
+     * @param maximumSourceFileSize
+     *         the maximum size in KB, values that are not positive select the default size
+     */
+    @DataBoundSetter
+    public void setMaximumSourceFileSize(final int maximumSourceFileSize) {
+        this.maximumSourceFileSize =
+                maximumSourceFileSize > 0 ? maximumSourceFileSize : DEFAULT_MAXIMUM_SOURCE_FILE_SIZE;
 
         save();
     }
