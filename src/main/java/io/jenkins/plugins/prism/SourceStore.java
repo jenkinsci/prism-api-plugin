@@ -428,8 +428,9 @@ public final class SourceStore {
     }
 
     /**
-     * Removes the files of the consumer in previous builds, if required by the retention of the options. Only one
-     * store is locked at a time, so there is no deadlock with other builds.
+     * Removes the files of the consumer in previous builds, if required by the retention of the options. If the options
+     * define a legacy folder of the consumer, then this folder is removed as well. Only one store is locked at a time,
+     * so there is no deadlock with other builds.
      *
      * @param run
      *         the current build
@@ -440,18 +441,15 @@ public final class SourceStore {
      */
     @VisibleForTesting
     static void cleanup(final Run<?, ?> run, final CollectOptions options, final FilteredLog log) {
-        var retention = options.getRetention();
-        if (retention != SourceCodeRetention.LAST_BUILD && retention != SourceCodeRetention.NEVER) {
-            return;
+        options.getRetention().cleanupPreviousBuilds(run, build -> cleanupBuild(build, options, log), log);
+    }
+
+    private static void cleanupBuild(final Run<?, ?> build, final CollectOptions options, final FilteredLog log) {
+        var folder = build.getRootDir().toPath().resolve(FOLDER);
+        if (Files.isDirectory(folder)) {
+            of(build).removeConsumer(options.getConsumer(), build.getDisplayName(), log);
         }
-        for (Run<?, ?> build = run.getPreviousCompletedBuild();
-                build != null;
-                build = build.getPreviousCompletedBuild()) {
-            var folder = build.getRootDir().toPath().resolve(FOLDER);
-            if (Files.isDirectory(folder)) {
-                of(build).removeConsumer(options.getConsumer(), build.getDisplayName(), log);
-            }
-        }
+        options.getLegacyFolder().ifPresent(legacy -> SourceCodeRetention.deleteDirectory(build, legacy, log));
     }
 
     @VisibleForTesting

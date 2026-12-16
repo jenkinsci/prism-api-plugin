@@ -2,6 +2,7 @@ package io.jenkins.plugins.prism;
 
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
 
@@ -17,16 +18,19 @@ public final class CollectOptions {
     private final String sourceCodeEncoding;
     private final Set<String> sourceDirectories;
     private final SourceCodeRetention retention;
+    private final String legacyFolder;
 
     private CollectOptions(
             final String consumer,
             final String sourceCodeEncoding,
             final Set<String> sourceDirectories,
-            final SourceCodeRetention retention) {
+            final SourceCodeRetention retention,
+            final String legacyFolder) {
         this.consumer = consumer;
         this.sourceCodeEncoding = sourceCodeEncoding;
         this.sourceDirectories = Set.copyOf(sourceDirectories);
         this.retention = retention;
+        this.legacyFolder = legacyFolder;
     }
 
     public String getConsumer() {
@@ -52,6 +56,18 @@ public final class CollectOptions {
     }
 
     /**
+     * Returns the folder in the build directory where older versions of the consumer stored the source code files.
+     *
+     * @return the legacy folder, or {@link Optional#empty()} if the consumer has no such folder
+     */
+    public Optional<String> getLegacyFolder() {
+        if (StringUtils.isBlank(legacyFolder)) {
+            return Optional.empty();
+        }
+        return Optional.of(legacyFolder.strip());
+    }
+
+    /**
      * Creates {@link CollectOptions}.
      */
     public static final class Builder {
@@ -59,6 +75,7 @@ public final class CollectOptions {
         private String sourceCodeEncoding = StandardCharsets.UTF_8.name();
         private Set<String> sourceDirectories = Set.of();
         private SourceCodeRetention retention = SourceCodeRetention.LAST_BUILD;
+        private String legacyFolder = StringUtils.EMPTY;
 
         /**
          * Creates a new builder.
@@ -133,12 +150,28 @@ public final class CollectOptions {
         }
 
         /**
+         * Sets the folder in the build directory where older versions of the consumer stored the source code files
+         * (e.g., {@code coverage-sources/<id>}). This folder is removed in previous builds together with the files of
+         * the consumer in the store, if required by the retention. So consumers do not need to clean up their legacy
+         * folders on their own.
+         *
+         * @param folder
+         *         the legacy folder, relative to the build directory
+         *
+         * @return this builder
+         */
+        public Builder withLegacyFolder(final String folder) {
+            legacyFolder = StringUtils.defaultString(folder);
+            return this;
+        }
+
+        /**
          * Creates the options.
          *
          * @return the options
          */
         public CollectOptions build() {
-            return new CollectOptions(consumer, sourceCodeEncoding, sourceDirectories, retention);
+            return new CollectOptions(consumer, sourceCodeEncoding, sourceDirectories, retention, legacyFolder);
         }
     }
 }

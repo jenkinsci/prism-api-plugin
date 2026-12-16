@@ -462,16 +462,20 @@ class SourceStoreTest {
         when(secondBuild.getRootDir()).thenReturn(second.toFile());
         doReturn(firstBuild).when(secondBuild).getPreviousCompletedBuild();
 
+        var legacy = write(first, "coverage-sources/id/file.zip", "zipped");
+
         var log = new FilteredLog("Errors");
         SourceStore.cleanup(
                 secondBuild,
                 new CollectOptions.Builder("coverage", "")
                         .withRetention(SourceCodeRetention.EVERY_BUILD)
+                        .withLegacyFolder("coverage-sources/id")
                         .build(),
                 log);
         assertThat(SourceStore.of(first).find(JAVA_FILE))
                 .map(SourceFile::getConsumers)
                 .contains(Set.of("coverage", "warnings:java"));
+        assertThat(legacy).exists();
 
         SourceStore.cleanup(secondBuild, options("warnings", "java"), log);
         assertThat(SourceStore.of(first).find(JAVA_FILE))
@@ -482,10 +486,13 @@ class SourceStoreTest {
                 secondBuild,
                 new CollectOptions.Builder("coverage", "")
                         .withRetention(SourceCodeRetention.NEVER)
+                        .withLegacyFolder("coverage-sources/id")
                         .build(),
                 log);
         assertThat(SourceStore.of(first).isEmpty()).isTrue();
         assertThat(first.resolve(SourceStore.FOLDER)).doesNotExist();
+        assertThat(first.resolve("coverage-sources/id")).doesNotExist();
+        assertThat(first.resolve("coverage-sources")).exists();
     }
 
     /**
