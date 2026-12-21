@@ -15,7 +15,9 @@ import org.apache.commons.lang3.StringUtils;
  * markers. The details of a marker (title and description) are shown in a box directly after the last line of the
  * marker, this line is called the anchor line of the marker. Markers without a line (line 0) are shown before the
  * first line, markers after the end of the file are shown after the last line. Additionally, a marker in a single
- * line can mark some columns of the line.
+ * line can mark some columns of the line. The additional ranges of a marker (see {@link Marker#getAdditionalRanges()})
+ * do not change the anchor line: the box is shown after the primary range only. Only the columns of the additional
+ * ranges are part of this layout, the client side script highlights their lines.
  *
  * <p>
  * The layout supports excerpts of a file: then only the lines between the first and the last line are shown. Markers
@@ -75,15 +77,21 @@ class MarkerLayout {
             markers.add(new PositionedMarker(marker, id, lastLine));
         } else {
             markers.add(new PositionedMarker(marker, id, Math.min(end, lastLine)));
-
-            if (start == marker.getLineEnd() && marker.getColumnStart() >= 1) {
-                columnsPerLine
-                        .computeIfAbsent(start, key -> new ArrayList<>())
-                        .add(new ColumnRange(
-                                marker.getColumnStart(),
-                                Math.max(marker.getColumnStart(), marker.getColumnEnd()),
-                                List.of(id)));
+            addColumns(id, marker.getLineStart(), marker.getLineEnd(), marker.getColumnStart(), marker.getColumnEnd());
+        }
+        for (var range : marker.getAdditionalRanges()) {
+            if (range.lineStart() >= firstLine && range.lineStart() <= lastLine) {
+                addColumns(id, range.lineStart(), range.lineEnd(), range.columnStart(), range.columnEnd());
             }
+        }
+    }
+
+    private void addColumns(
+            final String id, final int lineStart, final int lineEnd, final int columnStart, final int columnEnd) {
+        if (lineStart == lineEnd && columnStart >= 1) {
+            columnsPerLine
+                    .computeIfAbsent(lineStart, key -> new ArrayList<>())
+                    .add(new ColumnRange(columnStart, Math.max(columnStart, columnEnd), List.of(id)));
         }
     }
 

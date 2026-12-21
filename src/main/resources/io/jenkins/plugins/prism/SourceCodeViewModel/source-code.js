@@ -11,6 +11,10 @@
  *   'data-first-line' of the raw code defines the number of the first line. The layout is created again whenever Prism has
  *   colorized the code (e.g., after a language definition has been loaded).</li>
  *   <li>The lines of the visible markers are highlighted with the color of the highest severity.</li>
+ *   <li>A marker might have additional ranges (attribute 'data-ranges', e.g. "12-14 20-20"): the box is shown after
+ *   the primary range only, but the lines of all ranges are highlighted and shown in the ruler. The marker is selected
+ *   by any line of its ranges, and the lines of all ranges of the selected marker are highlighted. The links to the
+ *   additional ranges in the box (".prism-marker__range") select the marker and scroll to the range.</li>
  *   <li>If the server rendered annotations of the lines (".prism-source__annotations"), then the annotations are
  *   shown in a separate column between the line numbers and the code.</li>
  *   <li>A marker is selected by the fragment of the URL: either the ID of the marker or a line number ("42" or
@@ -148,7 +152,8 @@
    *
    * @param {number} firstLine the number of the first line (the view might show an excerpt only)
    * @param {number} lineCount the number of lines
-   * @param {{id: string, start: number, end: number, severity: string, visible: boolean}[]} markers the markers
+   * @param {{id: string, ranges: {start: number, end: number}[], severity: string, visible: boolean}[]} markers the
+   * markers
    * @returns {{severity: (string|undefined), ids: string[]}[]} the state of each line, index 0 is the first line
    */
   function computeLineStates(firstLine, lineCount, markers) {
@@ -158,20 +163,24 @@
       ids: [],
     }));
     markers
-      .filter((marker) => marker.visible && marker.start >= 1)
+      .filter((marker) => marker.visible)
       .forEach((marker) => {
-        const start = Math.max(marker.start, firstLine);
-        const end = Math.min(Math.max(marker.start, marker.end), lastLine);
-        for (let line = start; line <= end; line++) {
-          const state = states[line - firstLine];
-          state.ids.push(marker.id);
-          if (
-            state.severity === undefined ||
-            getRank(marker.severity) < getRank(state.severity)
-          ) {
-            state.severity = marker.severity;
+        marker.ranges.forEach((range) => {
+          const start = Math.max(range.start, firstLine);
+          const end = Math.min(range.end, lastLine);
+          for (let line = start; line <= end; line++) {
+            const state = states[line - firstLine];
+            if (!state.ids.includes(marker.id)) {
+              state.ids.push(marker.id);
+            }
+            if (
+              state.severity === undefined ||
+              getRank(marker.severity) < getRank(state.severity)
+            ) {
+              state.severity = marker.severity;
+            }
           }
-        }
+        });
       });
     return states;
   }
@@ -261,15 +270,57 @@
     return fragment.length > 0 ? { id: fragment } : {};
   }
 
+  /**
+   * Returns the ranges of the lines of a marker: the primary range and the additional ranges of the attribute
+   * 'data-ranges'. Ranges without a line (line 0) are skipped.
+   *
+   * @param {Element} marker the marker
+   * @returns {{start: number, end: number, primary: boolean}[]} the ranges, the primary range is the first one (if it
+   * has a line)
+   */
+  function getRanges(marker) {
+    const start = Number(marker.dataset.lineStart);
+    const ranges = [
+      {
+        start,
+        end: Math.max(start, Number(marker.dataset.lineEnd)),
+        primary: true,
+      },
+    ];
+    (marker.dataset.ranges || "")
+      .split(" ")
+      .filter((range) => range)
+      .forEach((range) => {
+        const [from, to] = range.split("-").map(Number);
+        ranges.push({
+          start: from,
+          end: Math.max(from, to || from),
+          primary: false,
+        });
+      });
+    return ranges.filter((range) => range.start >= 1);
+  }
+
   function toPosition(marker) {
     return {
       id: marker.id,
       start: Number(marker.dataset.lineStart),
       end: Number(marker.dataset.lineEnd),
+      ranges: getRanges(marker),
       anchor: Number(marker.dataset.anchorLine),
       severity: marker.dataset.severity,
       visible: !marker.hidden,
     };
+  }
+
+  function containsLine(marker, line) {
+    return getRanges(marker).some(
+      (range) => line >= range.start && line <= range.end,
+    );
+  }
+
+  function hasAdditionalRanges(marker) {
+    return Boolean(marker.dataset.ranges);
   }
 
   function getSource() {
@@ -544,8 +595,12 @@
     return title ? title.textContent.trim() : "";
   }
 
+  function isNavigable(marker) {
+    return !isEmpty(marker) || marker.classList.contains(NAVIGABLE_MARKER);
+  }
+
   function scrollToMarker(marker, start) {
-    if (isEmpty(marker) && !marker.classList.contains(NAVIGABLE_MARKER)) {
+    if (!isNavigable(marker)) {
       const row = document.getElementById("L" + start);
       if (row) {
         row.scrollIntoView({ block: "center" });
@@ -567,14 +622,12 @@
     const lastLine = firstLine + lineCount - 1;
     const marks = getMarkers()
       .filter((marker) => !marker.hidden)
-      .filter((marker) => {
-        const position = toPosition(marker);
-        return (
-          position.start >= 1 &&
-          position.start <= lastLine &&
-          Math.max(position.start, position.end) >= firstLine
-        );
-      });
+      .flatMap((marker) =>
+        getRanges(marker).map((range) => ({ marker, range })),
+      )
+      .filter(
+        ({ range }) => range.start <= lastLine && range.end >= firstLine,
+      );
 
     let ruler = source.querySelector(":scope > ." + RULER);
     if (lineCount < RULER_MIN_LINES || marks.length === 0) {
@@ -598,14 +651,13 @@
     positionRuler();
 
     const track = ruler.querySelector("." + RULER + "__track");
-    const elements = marks.map((marker) => {
-      const position = toPosition(marker);
-      const start = Math.max(position.start, firstLine);
-      const end = Math.min(Math.max(position.start, position.end), lastLine);
+    const elements = marks.map(({ marker, range }) => {
+      const start = Math.max(range.start, firstLine);
+      const end = Math.min(range.end, lastLine);
       const mark = document.createElement("button");
       mark.type = "button";
       mark.className =
-        RULER + "__mark " + RULER + "__mark--" + position.severity;
+        RULER + "__mark " + RULER + "__mark--" + marker.dataset.severity;
       mark.dataset.marker = marker.id;
       mark.tabIndex = -1;
       mark.style.top = ((start - firstLine) / lineCount) * 100 + "%";
@@ -613,7 +665,13 @@
       const title = getMarkerTitle(marker) || "L" + start;
       mark.setAttribute("tooltip", title);
       mark.setAttribute("aria-label", title);
-      mark.addEventListener("click", () => scrollToMarker(marker, start));
+      mark.addEventListener("click", () => {
+        if (!range.primary && isNavigable(marker)) {
+          selectRange(marker, start);
+        } else {
+          scrollToMarker(marker, start);
+        }
+      });
       return mark;
     });
     track.replaceChildren(...elements);
@@ -695,22 +753,27 @@
   }
 
   /**
-   * Highlights the lines of the selected markers without a box, since these markers have no visible element.
+   * Highlights the lines of the selected markers without a box, since these markers have no visible element. The
+   * lines of the selected markers with additional ranges are highlighted as well, since these ranges are typically
+   * far away from the box.
    *
    * @param {Element[]} selected the selected markers
    */
   function highlightSelectedLines(selected) {
     selected
-      .filter((marker) => isEmpty(marker) && !marker.hidden)
+      .filter(
+        (marker) =>
+          (isEmpty(marker) || hasAdditionalRanges(marker)) && !marker.hidden,
+      )
       .forEach((marker) => {
-        const position = toPosition(marker);
-        const end = Math.max(position.start, position.end);
-        for (let line = position.start; line <= end; line++) {
-          const row = document.getElementById("L" + line);
-          if (row) {
-            row.classList.add(SELECTED_LINE);
+        getRanges(marker).forEach((range) => {
+          for (let line = range.start; line <= range.end; line++) {
+            const row = document.getElementById("L" + line);
+            if (row) {
+              row.classList.add(SELECTED_LINE);
+            }
           }
-        }
+        });
       });
   }
 
@@ -721,10 +784,9 @@
     if (fragment.id) {
       selected = markers.filter((marker) => marker.id === fragment.id);
     } else if (fragment.line) {
-      selected = markers.filter((marker) => {
-        const position = toPosition(marker);
-        return fragment.line >= position.start && fragment.line <= position.end;
-      });
+      selected = markers.filter((marker) =>
+        containsLine(marker, fragment.line),
+      );
     }
     if (selected.length === 0 && !fragment.line && markers.length === 1) {
       selected = markers;
@@ -783,6 +845,32 @@
     if (target) {
       target.scrollIntoView({ block: "center" });
     }
+  }
+
+  /**
+   * Selects the specified marker and scrolls to one of its additional ranges.
+   *
+   * @param {Element} marker the marker to select
+   * @param {number} line the first line of the range
+   */
+  function selectRange(marker, line) {
+    history.replaceState(null, "", "#" + marker.id);
+    selectMarkers();
+    const row = document.getElementById("L" + line);
+    if (row) {
+      row.scrollIntoView({ block: "center" });
+    }
+  }
+
+  function addRangeLinks() {
+    getCards().forEach((marker) => {
+      marker.querySelectorAll(".prism-marker__range").forEach((link) => {
+        link.addEventListener("click", (event) => {
+          event.preventDefault();
+          selectRange(marker, Number(link.dataset.line));
+        });
+      });
+    });
   }
 
   function navigate(offset) {
@@ -953,6 +1041,7 @@
     }
     source.dataset.prismInitialized = "true";
     addCopyButtons();
+    addRangeLinks();
     addNavigation();
     render();
   }

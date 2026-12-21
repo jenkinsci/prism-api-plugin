@@ -13,6 +13,7 @@ import static j2html.TagCreator.summary;
 import edu.hm.hafner.util.VisibleForTesting;
 import io.jenkins.plugins.prism.Marker.Badge;
 import io.jenkins.plugins.prism.Marker.Link;
+import io.jenkins.plugins.prism.Marker.Range;
 import io.jenkins.plugins.prism.MarkerLayout.ColumnRange;
 import io.jenkins.plugins.prism.MarkerLayout.PositionedMarker;
 import io.jenkins.plugins.util.JenkinsFacade;
@@ -21,6 +22,7 @@ import j2html.tags.UnescapedText;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -46,7 +48,10 @@ import org.jenkins.ui.symbol.SymbolRequest;
  *     the position of the marker. Markers without title and description have the class {@code prism-marker--empty}:
  *     they only highlight their lines. If such a marker is part of the navigation (see
  *     {@link Marker.MarkerBuilder#withNavigation()}), it additionally has the class
- *     {@code prism-marker--navigable}.</li>
+ *     {@code prism-marker--navigable}.
+ *     If a marker has additional ranges (see {@link Marker#getAdditionalRanges()}), then the attribute
+ *     {@code data-ranges} lists these ranges ({@code start-end}, separated by spaces), and the box of the marker
+ *     contains a link to the first line of each additional range.</li>
  *     <li>a hidden {@code div} element with the class {@code prism-source__annotations} that contains an element for
  *     each {@link LineAnnotation annotation} of a line. The attribute {@code data-line} defines the line of the
  *     annotation. The element is part of the snippet only if there are annotations.</li>
@@ -277,6 +282,13 @@ class SourcePrinter {
                 .attr("data-line-end", marker.getLineEnd())
                 .attr("data-anchor-line", positioned.anchorLine())
                 .attr("data-severity", marker.getSeverity().getCssModifier());
+        if (!marker.getAdditionalRanges().isEmpty()) {
+            element.attr(
+                    "data-ranges",
+                    marker.getAdditionalRanges().stream()
+                            .map(range -> range.lineStart() + "-" + range.lineEnd())
+                            .collect(Collectors.joining(" ")));
+        }
         marker.getData().forEach((name, value) -> element.attr("data-marker-" + name, value));
         if (!hasText(marker)) {
             return element;
@@ -290,11 +302,26 @@ class SourcePrinter {
                             summary().withClass(MARKER_HEADER).with(createHeader(marker)),
                             div().withClass("prism-marker__description").with(unescape(marker.getDescription()))));
         }
+        if (!marker.getAdditionalRanges().isEmpty()) {
+            element.with(div().withClass("prism-marker__ranges")
+                    .with(span().withClass("prism-marker__ranges-label").withText(Messages.SourcePrinter_Ranges()))
+                    .with(each(marker.getAdditionalRanges(), this::createRangeLink)));
+        }
         var links = marker.getLinks().stream().filter(this::isSafe).toList();
         if (!links.isEmpty()) {
             element.with(div().withClass("prism-marker__links").with(each(links, this::createLink)));
         }
         return element;
+    }
+
+    private DomContent createRangeLink(final Range range) {
+        var label = range.lineStart() == range.lineEnd()
+                ? Messages.SourcePrinter_Line(String.valueOf(range.lineStart()))
+                : Messages.SourcePrinter_Lines(String.valueOf(range.lineStart()), String.valueOf(range.lineEnd()));
+        return a().withClass("prism-marker__range")
+                .withHref("#L" + range.lineStart())
+                .attr("data-line", range.lineStart())
+                .withText(label);
     }
 
     private List<DomContent> createHeader(final Marker marker) {
