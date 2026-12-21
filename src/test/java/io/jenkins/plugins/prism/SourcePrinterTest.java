@@ -7,11 +7,13 @@ import static org.mockito.Mockito.*;
 
 import edu.hm.hafner.util.ResourceTest;
 import io.jenkins.plugins.prism.Marker.MarkerBuilder;
+import io.jenkins.plugins.prism.Marker.Range;
 import io.jenkins.plugins.prism.Marker.Severity;
 import io.jenkins.plugins.util.JenkinsFacade;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -470,6 +472,132 @@ class SourcePrinterTest extends ResourceTest {
         assertThatIllegalArgumentException().isThrownBy(() -> builder.withData("1st", "new"));
         assertThatIllegalArgumentException().isThrownBy(() -> builder.withData("a b", "new"));
         assertThatIllegalArgumentException().isThrownBy(() -> builder.withData("\"onclick", "new"));
+    }
+
+    /**
+     * Verifies that the additional ranges of a marker are normalized, sorted, and without duplicates: ranges without
+     * a line and copies of the primary range are skipped.
+     */
+    @Test
+    void shouldNormalizeAdditionalRanges() {
+        var marker = new MarkerBuilder()
+                .withLineStart(2)
+                .withLineEnd(3)
+                .withAdditionalRange(14, 12)
+                .withAdditionalRange(20, 20, 8, 3)
+                .withAdditionalRange(5, 0)
+                .withAdditionalRange(12, 14)
+                .withAdditionalRange(0, 0)
+                .withAdditionalRange(3, 2)
+                .build();
+
+        assertThat(marker.getAdditionalRanges())
+                .containsExactly(new Range(5, 5, 0, 0), new Range(12, 14, 0, 0), new Range(20, 20, 3, 8));
+        assertThat(new MarkerBuilder().withLineStart(2).build().getAdditionalRanges())
+                .isEmpty();
+    }
+
+    /**
+     * Verifies that the additional ranges of a marker are rendered as data of the box, the box links to the first
+     * line of each additional range, and the columns of a single line range are marked in the code.
+     */
+    @Test
+    void shouldRenderAdditionalRanges() {
+        var marker = new MarkerBuilder()
+                .withLineStart(2)
+                .withLineEnd(3)
+                .withAdditionalRange(12, 14)
+                .withAdditionalRange(8, 8, 1, 4)
+                .withTitle(MESSAGE)
+                .withId("related")
+                .build();
+
+        var document = render(FILE_NAME, createLines(20), List.of(marker));
+
+        var box = document.getElementById("related");
+        assertThat(box).isNotNull();
+        assertThat(box.attr("data-line-start")).isEqualTo("2");
+        assertThat(box.attr("data-line-end")).isEqualTo("3");
+        assertThat(box.attr("data-anchor-line")).isEqualTo("3");
+        assertThat(box.attr("data-ranges")).isEqualTo("8-8 12-14");
+        assertThat(box.select(".prism-marker__ranges-label").text()).isEqualTo(Messages.SourcePrinter_Ranges());
+        assertThat(box.select(".prism-marker__ranges > a.prism-marker__range"))
+                .extracting(e -> e.attr("href"), e -> e.attr("data-line"), Element::text)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("#L8", "8", Messages.SourcePrinter_Line("8")),
+                        org.assertj.core.groups.Tuple.tuple("#L12", "12", Messages.SourcePrinter_Lines("12", "14")));
+        assertThat(document.getElementsByClass("code-mark"))
+                .extracting(Element::text, e -> e.attr("data-markers"))
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("line", "related"));
+    }
+
+    /**
+     * Verifies that a marker without title and description gets the data of its additional ranges, but no box and
+     * thus no links to the ranges.
+     */
+    @Test
+    void shouldRenderAdditionalRangesOfEmptyMarkers() {
+        var marker = new MarkerBuilder()
+                .withLineStart(2)
+                .withAdditionalRange(5, 6)
+                .withId("highlight")
+                .build();
+
+        var document = render(FILE_NAME, createLines(10), List.of(marker));
+
+        var box = document.getElementById("highlight");
+        assertThat(box).isNotNull();
+        assertThat(box.classNames()).contains("prism-marker--empty");
+        assertThat(box.attr("data-ranges")).isEqualTo("5-6");
+        assertThat(box.children()).isEmpty();
+    }
+
+    /**
+     * Verifies that a marker without additional ranges has neither the data of the ranges nor links to the ranges.
+     */
+    @Test
+    void shouldSkipRangesWithoutAdditionalRanges() {
+        var marker = new MarkerBuilder()
+                .withLineStart(2)
+                .withTitle(MESSAGE)
+                .withId("single")
+                .build();
+
+        var document = render(FILE_NAME, createLines(10), List.of(marker));
+
+        var box = document.getElementById("single");
+        assertThat(box).isNotNull();
+        assertThat(box.hasAttr("data-ranges")).isFalse();
+        assertThat(document.getElementsByClass("prism-marker__ranges")).isEmpty();
+    }
+
+    /**
+     * Verifies that the columns of additional ranges are marked only if the range is part of the excerpt, while the
+     * box is still positioned by the primary range.
+     */
+    @Test
+    void shouldMarkColumnsOfAdditionalRangesInExcerptOnly() {
+        var marker = new MarkerBuilder()
+                .withLineStart(5)
+                .withAdditionalRange(121, 121, 6, 8)
+                .withAdditionalRange(300, 300, 1, 4)
+                .withTitle("Before")
+                .withId("before")
+                .build();
+
+        var document = Jsoup.parse(new SourcePrinter(createJenkinsFacade())
+                .render(FILE_NAME, Stream.of("line 120", "line 121", "line 122"), List.of(marker), 120, false));
+
+        var box = document.getElementById("before");
+        assertThat(box).isNotNull();
+        assertThat(box.attr("data-anchor-line")).isEqualTo("119");
+        assertThat(document.getElementsByClass("code-mark"))
+                .extracting(Element::text, e -> e.attr("data-markers"))
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("121", "before"));
+    }
+
+    private Stream<String> createLines(final int count) {
+        return IntStream.rangeClosed(1, count).mapToObj(line -> "line " + line);
     }
 
     /**

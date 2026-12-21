@@ -13,6 +13,7 @@ import static j2html.TagCreator.summary;
 import edu.hm.hafner.util.VisibleForTesting;
 import io.jenkins.plugins.prism.Marker.Badge;
 import io.jenkins.plugins.prism.Marker.Link;
+import io.jenkins.plugins.prism.Marker.Range;
 import io.jenkins.plugins.prism.MarkerLayout.ColumnRange;
 import io.jenkins.plugins.prism.MarkerLayout.PositionedMarker;
 import io.jenkins.plugins.util.JenkinsFacade;
@@ -21,6 +22,7 @@ import j2html.tags.UnescapedText;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -46,7 +48,10 @@ import org.jenkins.ui.symbol.SymbolRequest;
  *     the position of the marker. Markers without title and description have the class {@code prism-marker--empty}:
  *     they only highlight their lines. If such a marker is part of the navigation (see
  *     {@link Marker.MarkerBuilder#withNavigation()}), it additionally has the class
- *     {@code prism-marker--navigable}.</li>
+ *     {@code prism-marker--navigable}.
+ *     If a marker has additional ranges (see {@link Marker#getAdditionalRanges()}), then the attribute
+ *     {@code data-ranges} lists these ranges ({@code start-end}, separated by spaces), and the box of the marker
+ *     contains a link to the first line of each additional range.</li>
  *     <li>a hidden {@code div} element with the class {@code prism-source__annotations} that contains an element for
  *     each {@link LineAnnotation annotation} of a line. The attribute {@code data-line} defines the line of the
  *     annotation. The element is part of the snippet only if there are annotations.</li>
@@ -59,7 +64,6 @@ import org.jenkins.ui.symbol.SymbolRequest;
 class SourcePrinter {
     private static final Sanitizer SANITIZER = new Sanitizer();
 
-    private static final String QT_LINGUIST_PATTERN = "<!DOCTYPE TS>";
     private static final int MAX_LINES_FOR_SYNTAX_HIGHLIGHTING = 5_000;
     private static final String ICON_MD = "icon-md";
     private static final String ICON_SM = "icon-sm";
@@ -187,7 +191,7 @@ class SourcePrinter {
                 .attr("data-first-line", firstLine)
                 .with(new UnescapedText(code.toString()));
         if (!isPlainText && source.size() <= MAX_LINES_FOR_SYNTAX_HIGHLIGHTING) {
-            var language = selectLanguageClass(fileName, source);
+            var language = new LanguageSelector().selectLanguageClass(fileName, source);
             if (!language.isEmpty()) {
                 codeElement.withClass(language);
             }
@@ -278,6 +282,13 @@ class SourcePrinter {
                 .attr("data-line-end", marker.getLineEnd())
                 .attr("data-anchor-line", positioned.anchorLine())
                 .attr("data-severity", marker.getSeverity().getCssModifier());
+        if (!marker.getAdditionalRanges().isEmpty()) {
+            element.attr(
+                    "data-ranges",
+                    marker.getAdditionalRanges().stream()
+                            .map(range -> range.lineStart() + "-" + range.lineEnd())
+                            .collect(Collectors.joining(" ")));
+        }
         marker.getData().forEach((name, value) -> element.attr("data-marker-" + name, value));
         if (!hasText(marker)) {
             return element;
@@ -291,11 +302,26 @@ class SourcePrinter {
                             summary().withClass(MARKER_HEADER).with(createHeader(marker)),
                             div().withClass("prism-marker__description").with(unescape(marker.getDescription()))));
         }
+        if (!marker.getAdditionalRanges().isEmpty()) {
+            element.with(div().withClass("prism-marker__ranges")
+                    .with(span().withClass("prism-marker__ranges-label").withText(Messages.SourcePrinter_Ranges()))
+                    .with(each(marker.getAdditionalRanges(), this::createRangeLink)));
+        }
         var links = marker.getLinks().stream().filter(this::isSafe).toList();
         if (!links.isEmpty()) {
             element.with(div().withClass("prism-marker__links").with(each(links, this::createLink)));
         }
         return element;
+    }
+
+    private DomContent createRangeLink(final Range range) {
+        var label = range.lineStart() == range.lineEnd()
+                ? Messages.SourcePrinter_Line(String.valueOf(range.lineStart()))
+                : Messages.SourcePrinter_Lines(String.valueOf(range.lineStart()), String.valueOf(range.lineEnd()));
+        return a().withClass("prism-marker__range")
+                .withHref("#L" + range.lineStart())
+                .attr("data-line", range.lineStart())
+                .withText(label);
     }
 
     private List<DomContent> createHeader(final Marker marker) {
@@ -362,53 +388,5 @@ class SourcePrinter {
 
     private UnescapedText unescape(final String message) {
         return new UnescapedText(SANITIZER.render(message));
-    }
-
-    /**
-     * Selects the Prism language of the specified file.
-     *
-     * @param fileName
-     *         the name of the file
-     * @param lines
-     *         the lines of the file
-     *
-     * @return the CSS class of the language, or an empty string for plain text files that should not be colorized
-     */
-    @SuppressWarnings({"javancss", "PMD.CyclomaticComplexity"})
-    private String selectLanguageClass(final String fileName, final List<String> lines) {
-        String extension = StringUtils.substringAfterLast(fileName, ".");
-
-        if ("ts".equals(extension) && lines.stream().anyMatch(line -> Strings.CS.contains(line, QT_LINGUIST_PATTERN))) {
-            return "language-markup";
-        }
-
-        return switch (extension) {
-            case "htm", "html", "xml", "xsd" -> "language-markup";
-            case "css" -> "language-css";
-            case "js" -> "language-javascript";
-            case "c" -> "language-c";
-            case "cs" -> "language-csharp";
-            case "cpp" -> "language-cpp";
-            case "Dockerfile" -> "language-docker";
-            case "go" -> "language-go";
-            case "groovy" -> "language-groovy";
-            case "json" -> "language-json";
-            case "md" -> "language-markdown";
-            case "erb", "jsp", "tag" -> "language-erb";
-            case "jav", "java" -> "language-java";
-            case "rb" -> "language-ruby";
-            case "kt" -> "language-kotlin";
-            case "vb" -> "language-vbnet";
-            case "pl" -> "language-perl";
-            case "php" -> "language-php";
-            case "py" -> "language-python";
-            case "sql" -> "language-sql";
-            case "scala", "sc" -> "language-scala";
-            case "swift" -> "language-swift";
-            case "ts" -> "language-typescript";
-            case "yaml" -> "language-yaml";
-            case "log", "txt" -> ""; // Plain text, no syntax highlighting
-            default -> "language-clike"; // Best effort for unknown extensions
-        };
     }
 }

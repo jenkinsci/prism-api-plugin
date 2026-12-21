@@ -73,12 +73,22 @@ function createSource(lines, markers, language = "language-java", firstLine = 1,
       const classes =
         `prism-marker prism-marker--${marker.severity}${marker.empty ? " prism-marker--empty" : ""}` +
         `${marker.navigable ? " prism-marker--navigable" : ""}`;
+      const rangeLinks = (marker.ranges || "")
+        .split(" ")
+        .filter((range) => range)
+        .map((range) => {
+          const line = range.split("-")[0];
+          return `<a class="prism-marker__range" href="#L${line}" data-line="${line}">${range}</a>`;
+        })
+        .join("");
       const content = marker.empty
         ? ""
-        : `<div class="prism-marker__header"><span class="prism-marker__title">${marker.id}</span></div>`;
+        : `<div class="prism-marker__header"><span class="prism-marker__title">${marker.id}</span></div>` +
+          (rangeLinks ? `<div class="prism-marker__ranges">${rangeLinks}</div>` : "");
+      const ranges = marker.ranges ? ` data-ranges="${marker.ranges}"` : "";
       return `<div id="${marker.id}" class="${classes}" data-line-start="${marker.start}"
           data-line-end="${marker.end}" data-anchor-line="${marker.anchor}"
-          data-severity="${marker.severity}">${content}</div>`;
+          data-severity="${marker.severity}"${ranges}>${content}</div>`;
     })
     .join("");
   document.body.innerHTML = `
@@ -801,5 +811,136 @@ describe("selection and navigation", () => {
 
     expect(navigation.classList.contains("prism-navigation--markers")).toBe(false);
     expect(navigation.classList.contains("prism-navigation--visible")).toBe(false);
+  });
+});
+
+describe("additional ranges of a marker", () => {
+  function createLines(count) {
+    return Array.from({ length: count }, (_, index) => "line " + (index + 1));
+  }
+
+  const related = { id: "related", start: 2, end: 3, anchor: 3, severity: "error", ranges: "8-9 12-12" };
+  const other = { id: "other", start: 5, end: 5, anchor: 5, severity: "info" };
+
+  test("should highlight the lines of all ranges but show the box after the primary range only", () => {
+    createSource(createLines(14), [related, other], "");
+
+    loadScript();
+
+    expect(getLayout()).toEqual(["1", "2", "3", "related", "4", "5", "other", ...createLines(9).map((_, i) => String(i + 6))]);
+    expect(getRows().map(markedSeverity)).toEqual([
+      undefined,
+      "error",
+      "error",
+      undefined,
+      "info",
+      undefined,
+      undefined,
+      "error",
+      "error",
+      undefined,
+      undefined,
+      "error",
+      undefined,
+      undefined,
+    ]);
+  });
+
+  test("should skip additional ranges of hidden markers", () => {
+    createSource(createLines(14), [related], "");
+    document.getElementById("related").hidden = true;
+
+    loadScript();
+
+    expect(getRows().filter((row) => markedSeverity(row))).toEqual([]);
+  });
+
+  test("should not collapse the lines of the additional ranges", () => {
+    createSource(createLines(40), [{ ...related, ranges: "30-31" }], "", 1, 'data-collapse="true"');
+
+    loadScript();
+
+    const visible = getRows()
+      .filter((row) => !row.hidden)
+      .map((row) => Number(row.dataset.line));
+    expect(visible).toEqual([1, 2, 3, 4, 5, 6, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
+  });
+
+  test("should select the marker by a line of an additional range and highlight all ranges", () => {
+    window.history.replaceState(null, "", "#L12");
+    createSource(createLines(14), [related, other], "");
+
+    loadScript();
+
+    expect(getSelected()).toEqual(["related"]);
+    expect(getSelectedLines()).toEqual(["L2", "L3", "L8", "L9", "L12"]);
+  });
+
+  test("should highlight all ranges of a marker that is selected by its ID", () => {
+    window.history.replaceState(null, "", "#related");
+    createSource(createLines(14), [related, other], "");
+
+    loadScript();
+
+    expect(getSelected()).toEqual(["related"]);
+    expect(getSelectedLines()).toEqual(["L2", "L3", "L8", "L9", "L12"]);
+    expect(position()).toBe("1 / 2");
+  });
+
+  test("should count a marker with several ranges once in the navigation", () => {
+    createSource(createLines(14), [related, other], "");
+    loadScript();
+
+    pressKey("j");
+    expect(window.location.hash).toBe("#related");
+    pressKey("j");
+    expect(window.location.hash).toBe("#other");
+    expect(position()).toBe("2 / 2");
+  });
+
+  test("should select the marker and scroll to the range of a link in the box", () => {
+    createSource(createLines(14), [related, other], "");
+    loadScript();
+
+    document.querySelector('#related .prism-marker__range[data-line="8"]').click();
+
+    expect(window.location.hash).toBe("#related");
+    expect(getSelected()).toEqual(["related"]);
+    expect(Element.prototype.scrollIntoView.mock.contexts.at(-1)).toBe(document.getElementById("L8"));
+  });
+
+  test("should show each range in the ruler and select the marker by any of its marks", () => {
+    createSource(createLines(100), [{ ...related, ranges: "51-60 200-210" }], "");
+    loadScript();
+
+    expect(
+      Array.from(document.querySelectorAll(".prism-ruler__mark")).map((mark) => ({
+        marker: mark.dataset.marker,
+        top: mark.style.top,
+        height: mark.style.height,
+      })),
+    ).toEqual([
+      { marker: "related", top: "1%", height: "2%" },
+      { marker: "related", top: "50%", height: "10%" },
+    ]);
+
+    window.history.replaceState(null, "", "#");
+    document.querySelectorAll(".prism-ruler__mark")[1].click();
+
+    expect(window.location.hash).toBe("#related");
+    expect(Element.prototype.scrollIntoView.mock.contexts.at(-1)).toBe(document.getElementById("L51"));
+    expect(
+      Array.from(document.querySelectorAll(".prism-ruler__mark")).every((mark) =>
+        mark.classList.contains("prism-ruler__mark--selected"),
+      ),
+    ).toBe(true);
+  });
+
+  test("should highlight the additional ranges of a marker without a line", () => {
+    createSource(createLines(5), [{ id: "file", start: 0, end: 0, anchor: 0, severity: "warning", ranges: "4-4" }], "");
+
+    loadScript();
+
+    expect(getRows().map(markedSeverity)).toEqual([undefined, undefined, undefined, "warning", undefined]);
   });
 });

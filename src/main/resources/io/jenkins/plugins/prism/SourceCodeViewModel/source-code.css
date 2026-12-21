@@ -456,3 +456,17 @@ summary.prism-marker__header::after {
   color: var(--text-color);
   text-decoration: underline;
 }
+
+/* Links to the additional ranges of a marker */
+.prism-marker__ranges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  padding: 0.5rem 0.75rem;
+  border-top: var(--jenkins-border-width, 1px) solid var(--input-border, #ccc);
+}
+
+.prism-marker__ranges-label {
+  color: var(--text-color-secondary, inherit);
+}

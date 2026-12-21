@@ -1,6 +1,7 @@
 package io.jenkins.plugins.prism;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -13,6 +14,12 @@ import org.apache.commons.lang3.StringUtils;
  * enriched with a message, description, and icon. Additionally, a marker has a severity that defines the color of
  * the marked lines and of the box that shows the details. The box can show a list of badges (short labels like the
  * name of a tool or a category) and a list of links to related pages.
+ *
+ * <p>
+ * A marker can additionally mark some further ranges of the same file, e.g., the related lines of a warning that refers
+ * to several locations. The box of the marker is shown after the primary range only, but the lines of all ranges are
+ * highlighted, and selecting the marker (or one of its lines) highlights all ranges.
+ * </p>
  *
  * @author Ullrich Hafner
  */
@@ -33,6 +40,7 @@ public class Marker {
     private final List<Link> links;
     private final Map<String, String> data;
     private final boolean navigable;
+    private final List<Range> additionalRanges;
 
     @SuppressWarnings("checkstyle:ParameterNumber")
     Marker(
@@ -48,7 +56,8 @@ public class Marker {
             final List<Badge> badges,
             final List<Link> links,
             final Map<String, String> data,
-            final boolean navigable) {
+            final boolean navigable,
+            final List<Range> additionalRanges) {
         this.id = id;
         this.title = title;
         this.icon = icon;
@@ -62,6 +71,7 @@ public class Marker {
         this.links = List.copyOf(links);
         this.data = Map.copyOf(data);
         this.navigable = navigable;
+        this.additionalRanges = List.copyOf(additionalRanges);
     }
 
     /**
@@ -152,6 +162,31 @@ public class Marker {
     public boolean isNavigable() {
         return navigable;
     }
+
+    /**
+     * Returns the additional ranges of this marker, i.e., the ranges besides the primary range that is defined by
+     * {@link #getLineStart()} and {@link #getLineEnd()}. The ranges are sorted by their position in the file.
+     *
+     * @return the additional ranges, the list may be empty
+     * @see MarkerBuilder#withAdditionalRange(int, int)
+     */
+    public List<Range> getAdditionalRanges() {
+        return additionalRanges;
+    }
+
+    /**
+     * A range of lines in the source code file, optionally restricted to some columns of a single line.
+     *
+     * @param lineStart
+     *         the first line (lines start at 1)
+     * @param lineEnd
+     *         the last line (lines start at 1), not before the first line
+     * @param columnStart
+     *         the first column (columns start at 1, 0 indicates the whole line)
+     * @param columnEnd
+     *         the last column (columns start at 1, 0 indicates the whole line), not before the first column
+     */
+    public record Range(int lineStart, int lineEnd, int columnStart, int columnEnd) {}
 
     /**
      * The severity of a marker. The severity defines the color of the marked lines and of the box that shows the
@@ -286,6 +321,7 @@ public class Marker {
         private int columnStart;
         private int columnEnd;
         private boolean navigable;
+        private final List<Range> additionalRanges = new ArrayList<>();
 
         /**
          * Defines the ID of the marker. The ID is used as ID of the HTML element that shows the marker in the source
@@ -428,6 +464,46 @@ public class Marker {
         }
 
         /**
+         * Adds a further range of lines to the marker, besides the primary range that is defined by
+         * {@link #withLineStart(int)} and {@link #withLineEnd(int)}. Use this option for a marker that refers to
+         * several locations in the same file, e.g., a warning with some related lines. The box of the marker is
+         * shown after the primary range only. The lines of all ranges are highlighted, and the marker is selected by
+         * any line of its ranges. Ranges without a line (line 0) and duplicates of other ranges are skipped.
+         *
+         * @param lineStart
+         *         the first line of the range (lines start at 1)
+         * @param lineEnd
+         *         the last line of the range (lines start at 1)
+         *
+         * @return this builder
+         */
+        public MarkerBuilder withAdditionalRange(final int lineStart, final int lineEnd) {
+            return withAdditionalRange(lineStart, lineEnd, 0, 0);
+        }
+
+        /**
+         * Adds a further range to the marker, besides the primary range that is defined by
+         * {@link #withLineStart(int)} and {@link #withLineEnd(int)}. If the range is a single line, then the columns
+         * mark some characters of the line. See {@link #withAdditionalRange(int, int)} for details.
+         *
+         * @param lineStart
+         *         the first line of the range (lines start at 1)
+         * @param lineEnd
+         *         the last line of the range (lines start at 1)
+         * @param columnStart
+         *         the first column of the range (columns start at 1, 0 indicates the whole line)
+         * @param columnEnd
+         *         the last column of the range (columns start at 1)
+         *
+         * @return this builder
+         */
+        public MarkerBuilder withAdditionalRange(
+                final int lineStart, final int lineEnd, final int columnStart, final int columnEnd) {
+            additionalRanges.add(createRange(lineStart, lineEnd, columnStart, columnEnd));
+            return this;
+        }
+
+        /**
          * Defines the title of the marker. This title must not contain HTML tags.
          *
          * @param title
@@ -524,40 +600,47 @@ public class Marker {
          * @return the new annotation
          */
         public Marker build() {
-            int providedLineStart = defaultInteger(lineStart);
-            int providedLineEnd = defaultInteger(lineEnd) == 0 ? providedLineStart : defaultInteger(lineEnd);
-            if (providedLineStart == 0) {
-                this.lineStart = providedLineEnd;
-                this.lineEnd = providedLineEnd;
-            } else {
-                this.lineStart = Math.min(providedLineStart, providedLineEnd);
-                this.lineEnd = Math.max(providedLineStart, providedLineEnd);
-            }
-
-            int providedColumnStart = defaultInteger(columnStart);
-            int providedColumnEnd = defaultInteger(columnEnd) == 0 ? providedColumnStart : defaultInteger(columnEnd);
-            if (providedColumnStart == 0) {
-                this.columnStart = providedColumnEnd;
-                this.columnEnd = providedColumnEnd;
-            } else {
-                this.columnStart = Math.min(providedColumnStart, providedColumnEnd);
-                this.columnEnd = Math.max(providedColumnStart, providedColumnEnd);
-            }
+            var primary = createRange(lineStart, lineEnd, columnStart, columnEnd);
+            var ranges = additionalRanges.stream()
+                    .filter(range -> range.lineStart() >= 1)
+                    .filter(range -> !range.equals(primary))
+                    .distinct()
+                    .sorted(Comparator.comparingInt(Range::lineStart)
+                            .thenComparingInt(Range::lineEnd)
+                            .thenComparingInt(Range::columnStart))
+                    .toList();
 
             return new Marker(
                     id,
                     title,
                     icon,
                     description,
-                    lineStart,
-                    lineEnd,
-                    columnStart,
-                    columnEnd,
+                    primary.lineStart(),
+                    primary.lineEnd(),
+                    primary.columnStart(),
+                    primary.columnEnd(),
                     severity,
                     badges,
                     links,
                     data,
-                    navigable);
+                    navigable,
+                    ranges);
+        }
+
+        private Range createRange(
+                final int providedLineStart,
+                final int providedLineEnd,
+                final int providedColumnStart,
+                final int providedColumnEnd) {
+            int start = defaultInteger(providedLineStart);
+            int end = defaultInteger(providedLineEnd) == 0 ? start : defaultInteger(providedLineEnd);
+            int columnFrom = defaultInteger(providedColumnStart);
+            int columnTo = defaultInteger(providedColumnEnd) == 0 ? columnFrom : defaultInteger(providedColumnEnd);
+            return new Range(
+                    start == 0 ? end : Math.min(start, end),
+                    Math.max(start, end),
+                    columnFrom == 0 ? columnTo : Math.min(columnFrom, columnTo),
+                    Math.max(columnFrom, columnTo));
         }
 
         /**
