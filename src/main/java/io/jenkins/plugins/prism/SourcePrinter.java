@@ -59,7 +59,6 @@ import org.jenkins.ui.symbol.SymbolRequest;
 class SourcePrinter {
     private static final Sanitizer SANITIZER = new Sanitizer();
 
-    private static final String QT_LINGUIST_PATTERN = "<!DOCTYPE TS>";
     private static final int MAX_LINES_FOR_SYNTAX_HIGHLIGHTING = 5_000;
     private static final String ICON_MD = "icon-md";
     private static final String ICON_SM = "icon-sm";
@@ -187,7 +186,7 @@ class SourcePrinter {
                 .attr("data-first-line", firstLine)
                 .with(new UnescapedText(code.toString()));
         if (!isPlainText && source.size() <= MAX_LINES_FOR_SYNTAX_HIGHLIGHTING) {
-            var language = selectLanguageClass(fileName, source);
+            var language = new LanguageSelector().selectLanguageClass(fileName, source);
             if (!language.isEmpty()) {
                 codeElement.withClass(language);
             }
@@ -362,53 +361,5 @@ class SourcePrinter {
 
     private UnescapedText unescape(final String message) {
         return new UnescapedText(SANITIZER.render(message));
-    }
-
-    /**
-     * Selects the Prism language of the specified file.
-     *
-     * @param fileName
-     *         the name of the file
-     * @param lines
-     *         the lines of the file
-     *
-     * @return the CSS class of the language, or an empty string for plain text files that should not be colorized
-     */
-    @SuppressWarnings({"javancss", "PMD.CyclomaticComplexity"})
-    private String selectLanguageClass(final String fileName, final List<String> lines) {
-        String extension = StringUtils.substringAfterLast(fileName, ".");
-
-        if ("ts".equals(extension) && lines.stream().anyMatch(line -> Strings.CS.contains(line, QT_LINGUIST_PATTERN))) {
-            return "language-markup";
-        }
-
-        return switch (extension) {
-            case "htm", "html", "xml", "xsd" -> "language-markup";
-            case "css" -> "language-css";
-            case "js" -> "language-javascript";
-            case "c" -> "language-c";
-            case "cs" -> "language-csharp";
-            case "cpp" -> "language-cpp";
-            case "Dockerfile" -> "language-docker";
-            case "go" -> "language-go";
-            case "groovy" -> "language-groovy";
-            case "json" -> "language-json";
-            case "md" -> "language-markdown";
-            case "erb", "jsp", "tag" -> "language-erb";
-            case "jav", "java" -> "language-java";
-            case "rb" -> "language-ruby";
-            case "kt" -> "language-kotlin";
-            case "vb" -> "language-vbnet";
-            case "pl" -> "language-perl";
-            case "php" -> "language-php";
-            case "py" -> "language-python";
-            case "sql" -> "language-sql";
-            case "scala", "sc" -> "language-scala";
-            case "swift" -> "language-swift";
-            case "ts" -> "language-typescript";
-            case "yaml" -> "language-yaml";
-            case "log", "txt" -> ""; // Plain text, no syntax highlighting
-            default -> "language-clike"; // Best effort for unknown extensions
-        };
     }
 }
