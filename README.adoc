@@ -136,6 +136,80 @@ of the box. Your page can use this data to filter the markers: set the attribute
 not be shown and dispatch the event `prism-markers-changed` on the document. The view then removes the highlight
 of all lines that belong to hidden markers only, and the navigation skips the hidden markers.
 
+== Storing the source code of a build
+
+The source code view needs the source code files of a build. Since the workspace of a build is changed by
+subsequent builds (or is located on an agent that is not available anymore), the files need to be copied to the
+build folder on the controller while the build is running. The class `SourceStore` provides a central store for
+these files that is shared by all plugins: each file is stored only once, even if several plugins (or several steps
+of a plugin) request the same file.
+
+=== Collecting files
+
+Call `collect` in your step (on the controller) with the names of the files that should be stored. The names can
+be absolute paths, paths relative to the workspace, or paths relative to one of the source directories of the
+options. The files are resolved on the agent: only regular files within the workspace or within one of the
+permitted source directories of the global configuration are transferred. Symbolic links are resolved before the
+check.
+
+[source,java]
+----
+var options = new CollectOptions.Builder("coverage", id) // the consumer: plugin and ID of the step
+        .withSourceCodeEncoding(charset)                 // default: UTF-8
+        .withSourceDirectories(sourceDirectories)        // additional folders to resolve relative names
+        .withRetention(SourceCodeRetention.LAST_BUILD)   // default: LAST_BUILD
+        .build();
+Map<String, SourceFile> files = SourceStore.of(run).collect(run, workspace, fileNames, options, log);
+----
+
+The returned map contains an entry for each file name that has been stored (or has been stored already before).
+Files that are not found, binary files (files that contain a NUL byte), and files that are larger than the maximum
+size of the global configuration are skipped, the reasons are reported in the log.
+
+Each `SourceFile` provides the path of the file in the store (relative to the workspace, or absolute if the file is
+part of a permitted source directory outside the workspace), the module and the package (both detected on the agent,
+the module using the Maven, Ant, Gradle, or OSGi files of the workspace), the size, the
+SHA-256 hash of the content, the aliases (the file names that have been requested by the consumers), and the
+consumers that requested the file.
+
+The retention defines how long the files are kept: with `LAST_BUILD` the files of the consumer are removed from
+the previous builds, with `NEVER` no files are stored at all. A file is deleted only if no other consumer still
+references it.
+
+=== Reading files
+
+In your views, look up the files by the file name that has been used to collect the file (or by the path in the
+store) and open a reader to get the content:
+
+[source,java]
+----
+var store = SourceStore.of(run);
+Optional<SourceFile> file = store.find(fileName);
+if (file.isPresent()) {
+    try (Reader reader = store.openReader(file.get())) {
+        // render the content, e.g., with the SourceCodeViewModel
+    }
+}
+----
+
+If you know only the path relative to a source folder (e.g., the name of a Java class `edu/hm/hafner/Foo.java`),
+use `findBySuffix`: it finds the file `module/src/main/java/edu/hm/hafner/Foo.java` as well, as long as the suffix
+starts at a folder boundary and matches only one file.
+
+=== Storage format
+
+The files are stored in the folder `source-files` of the build folder. Each file is converted to UTF-8, compressed
+with gzip, and named by the SHA-256 hash of its path (e.g., `3f2a...e1.gz`). The file `index.json` contains the
+metadata of all files. The store is thread safe: steps that run in parallel in the same build can collect files at
+the same time. Files are written to temporary files and moved atomically, so readers never see partial files. If
+several steps provide different content for the same path, the first one wins.
+
+=== Global configuration
+
+The maximum size of a source code file is configured in the global configuration of the plugin (section Prism,
+in KB, default: 100 KB). Additionally, the global configuration contains the source directories outside the workspace
+that may be used to read source code files.
+
 == Development
 
 The client side script of the source code view is tested with https://vitest.dev[Vitest] and jsdom (see
