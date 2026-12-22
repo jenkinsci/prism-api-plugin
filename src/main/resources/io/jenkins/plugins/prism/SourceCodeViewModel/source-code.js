@@ -11,6 +11,9 @@
  *   'data-first-line' of the raw code defines the number of the first line. The layout is created again whenever Prism has
  *   colorized the code (e.g., after a language definition has been loaded).</li>
  *   <li>The lines of the visible markers are highlighted with the color of the highest severity.</li>
+ *   <li>Markers with the class 'prism-marker--gutter' do not highlight their lines: these lines get only a stripe at
+ *   the edge, in the color of the highest severity of these markers. Such lines might be collapsed, and the ruler shows
+ *   these markers only if they are part of the navigation.</li>
  *   <li>A marker might have additional ranges (attribute 'data-ranges', e.g. "12-14 20-20"): the box is shown after
  *   the primary range only, but the lines of all ranges are highlighted and shown in the ruler. The marker is selected
  *   by any line of its ranges, and the lines of all ranges of the selected marker are highlighted. The links to the
@@ -54,6 +57,7 @@
   const CARD = ".prism-marker:not(." + EMPTY + ")";
   const NAVIGABLE_MARKER = "prism-marker--navigable";
   const NAVIGABLE = CARD + ", ." + NAVIGABLE_MARKER;
+  const GUTTER_MARKER = "prism-marker--gutter";
   const LINE = "prism-line";
   const SELECTED = "prism-marker--selected";
   const SELECTED_LINE = "prism-line--selected";
@@ -147,19 +151,22 @@
   }
 
   /**
-   * Computes the highlight of each line from the visible markers: the highest severity and the IDs of the markers
-   * that contain the line.
+   * Computes the highlight of each line from the visible markers: the highest severity of the markers that
+   * highlight the line, the highest severity of the markers that show a stripe only, and the IDs of the markers that
+   * contain the line.
    *
    * @param {number} firstLine the number of the first line (the view might show an excerpt only)
    * @param {number} lineCount the number of lines
-   * @param {{id: string, ranges: {start: number, end: number}[], severity: string, visible: boolean}[]} markers the
-   * markers
-   * @returns {{severity: (string|undefined), ids: string[]}[]} the state of each line, index 0 is the first line
+   * @param {{id: string, ranges: {start: number, end: number}[], severity: string, gutter: boolean,
+   * visible: boolean}[]} markers the markers
+   * @returns {{severity: (string|undefined), gutter: (string|undefined), ids: string[]}[]} the state of each line,
+   * index 0 is the first line
    */
   function computeLineStates(firstLine, lineCount, markers) {
     const lastLine = firstLine + lineCount - 1;
     const states = Array.from({ length: lineCount }, () => ({
       severity: undefined,
+      gutter: undefined,
       ids: [],
     }));
     markers
@@ -173,11 +180,12 @@
             if (!state.ids.includes(marker.id)) {
               state.ids.push(marker.id);
             }
+            const highlight = marker.gutter ? "gutter" : "severity";
             if (
-              state.severity === undefined ||
-              getRank(marker.severity) < getRank(state.severity)
+              state[highlight] === undefined ||
+              getRank(marker.severity) < getRank(state[highlight])
             ) {
-              state.severity = marker.severity;
+              state[highlight] = marker.severity;
             }
           }
         });
@@ -309,8 +317,13 @@
       ranges: getRanges(marker),
       anchor: Number(marker.dataset.anchorLine),
       severity: marker.dataset.severity,
+      gutter: isGutter(marker),
       visible: !marker.hidden,
     };
+  }
+
+  function isGutter(marker) {
+    return marker.classList.contains(GUTTER_MARKER);
   }
 
   function containsLine(marker, line) {
@@ -516,10 +529,12 @@
       getMarkers().map(toPosition),
     );
     rows.forEach((row, index) => {
-      const severity = states[index].severity;
+      const { severity, gutter } = states[index];
       row.classList.toggle(LINE + "--marked", severity !== undefined);
+      row.classList.toggle(LINE + "--gutter", gutter !== undefined);
       SEVERITIES.forEach((name) => {
         row.classList.toggle(LINE + "--" + name, severity === name);
+        row.classList.toggle(LINE + "--gutter-" + name, gutter === name);
       });
     });
     updateCollapsedLines(rows, states, firstLine);
@@ -622,6 +637,7 @@
     const lastLine = firstLine + lineCount - 1;
     const marks = getMarkers()
       .filter((marker) => !marker.hidden)
+      .filter((marker) => !isGutter(marker) || isNavigable(marker))
       .flatMap((marker) =>
         getRanges(marker).map((range) => ({ marker, range })),
       )

@@ -109,6 +109,10 @@ line, optionally with a tooltip): the builder method `withLineAnnotations(annota
 separate column between the line numbers and the code. The column is shown only if at least one line has an
 annotation.
 
+Use `MarkerBuilder#withGutter()` for markers that cover many lines, e.g., the coverage of a file: then the lines get only
+a stripe at the left edge in the color of the severity, but no background. So the other markers in these lines remain
+visible.
+
 Each `Marker` can have an ID (`MarkerBuilder#withId`). The ID (or a line number) can be used as fragment of the URL
 to select a marker: the view then scrolls to the marker and expands its description.
 
@@ -135,6 +139,49 @@ Additional data of a marker (`MarkerBuilder#withData(name, value)`) is rendered 
 of the box. Your page can use this data to filter the markers: set the attribute `hidden` of the boxes that should
 not be shown and dispatch the event `prism-markers-changed` on the document. The view then removes the highlight
 of all lines that belong to hidden markers only, and the navigation skips the hidden markers.
+
+=== Showing the markers of all plugins
+
+A source code view can show the markers of all plugins together, e.g., the warnings and the coverage of a file. A plugin
+provides its markers for the files in the `SourceStore` of a build by implementing the extension point
+`SourceMarkerProvider`:
+
+[source,java]
+----
+@Extension
+public class WarningsMarkerProvider extends SourceMarkerProvider {
+    @Override
+    public String getId() {
+        return "warnings";
+    }
+
+    @Override
+    public String getDisplayName() {
+        return "Warnings";
+    }
+
+    @Override
+    public SourceMarkers createMarkers(final Run<?, ?> run, final SourceFile file) {
+        return new SourceMarkers(markers, annotations); // or SourceMarkers.empty()
+    }
+}
+----
+
+The builder method `withMarkersOfProviders(file)` adds the markers and annotations of all providers to the view. The
+providers are called only if the user is allowed to view the source code:
+
+[source,java]
+----
+var view = new SourceCodeViewModel.Builder(run, file.getPath())
+        .withMarkersOfProviders(file)
+        .withoutCollapsing()
+        .build(store.openReader(file));
+----
+
+The ID of the provider becomes the prefix of the marker IDs and is available as attribute `data-marker-provider` of the
+markers and annotations. `SourceCodeViewModel#getMarkerProviders()` returns the providers that contributed to the view.
+So your page can offer a filter for the markers of each plugin: set the attribute `hidden` of all elements with the
+corresponding attribute and dispatch the event `prism-markers-changed` (see above).
 
 == Storing the source code of a build
 

@@ -17,7 +17,8 @@ import org.apache.commons.lang3.StringUtils;
  * first line, markers after the end of the file are shown after the last line. Additionally, a marker in a single
  * line can mark some columns of the line. The additional ranges of a marker (see {@link Marker#getAdditionalRanges()})
  * do not change the anchor line: the box is shown after the primary range only. Only the columns of the additional
- * ranges are part of this layout, the client side script highlights their lines.
+ * ranges are part of this layout, the client side script highlights their lines. The columns of markers that show only a
+ * stripe (see {@link Marker#isGutter()}) are not marked.
  *
  * <p>
  * The layout supports excerpts of a file: then only the lines between the first and the last line are shown. Markers
@@ -77,6 +78,14 @@ class MarkerLayout {
             markers.add(new PositionedMarker(marker, id, lastLine));
         } else {
             markers.add(new PositionedMarker(marker, id, Math.min(end, lastLine)));
+        }
+        if (!marker.isGutter()) {
+            addColumns(marker, id);
+        }
+    }
+
+    private void addColumns(final Marker marker, final String id) {
+        if (marker.getLineStart() >= firstLine && marker.getLineStart() <= lastLine) {
             addColumns(id, marker.getLineStart(), marker.getLineEnd(), marker.getColumnStart(), marker.getColumnEnd());
         }
         for (var range : marker.getAdditionalRanges()) {

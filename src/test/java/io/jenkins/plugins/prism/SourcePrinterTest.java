@@ -419,6 +419,38 @@ class SourcePrinterTest extends ResourceTest {
     }
 
     /**
+     * Verifies that a marker that shows only a stripe gets an additional CSS class, and that its columns are not marked.
+     */
+    @Test
+    void shouldRenderGutterMarkers() {
+        var gutter = new MarkerBuilder()
+                .withLineStart(2)
+                .withColumnStart(1)
+                .withColumnEnd(3)
+                .withAdditionalRange(4, 4, 1, 3)
+                .withId("gutter")
+                .withGutter()
+                .build();
+        var highlight = new MarkerBuilder()
+                .withLineStart(2)
+                .withColumnStart(2)
+                .withColumnEnd(4)
+                .withId("highlight")
+                .build();
+
+        var document = render("file.txt", Stream.of("1234", "1234", "1234", "1234"), List.of(gutter, highlight));
+
+        assertThat(gutter.isGutter()).isTrue();
+        assertThat(highlight.isGutter()).isFalse();
+        assertThat(document.getElementsByClass("prism-marker--gutter"))
+                .extracting(Element::id)
+                .containsExactly("gutter");
+        assertThat(document.getElementsByClass("code-mark"))
+                .extracting(Element::text, mark -> mark.attr("data-markers"))
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("234", "highlight"));
+    }
+
+    /**
      * Verifies that the severity of a marker is rendered as CSS modifier and as data of the box, so the client side
      * script can compute the color of the marked lines.
      *

@@ -49,12 +49,15 @@ import org.jenkins.ui.symbol.SymbolRequest;
  *     they only highlight their lines. If such a marker is part of the navigation (see
  *     {@link Marker.MarkerBuilder#withNavigation()}), it additionally has the class
  *     {@code prism-marker--navigable}.
+ *     Markers that show only a stripe at the edge of their lines (see {@link Marker.MarkerBuilder#withGutter()}) have
+ *     the class {@code prism-marker--gutter}.
  *     If a marker has additional ranges (see {@link Marker#getAdditionalRanges()}), then the attribute
  *     {@code data-ranges} lists these ranges ({@code start-end}, separated by spaces), and the box of the marker
  *     contains a link to the first line of each additional range.</li>
  *     <li>a hidden {@code div} element with the class {@code prism-source__annotations} that contains an element for
  *     each {@link LineAnnotation annotation} of a line. The attribute {@code data-line} defines the line of the
- *     annotation. The element is part of the snippet only if there are annotations.</li>
+ *     annotation, the attribute {@code data-marker-provider} the {@link SourceMarkerProvider provider} (if the
+ *     annotation has been created by a provider). The element is part of the snippet only if there are annotations.</li>
  * </ul>
  *
  * @author Philippe Arteau
@@ -225,6 +228,9 @@ class SourcePrinter {
         if (StringUtils.isNotBlank(annotation.tooltip())) {
             element.attr("tooltip", annotation.tooltip());
         }
+        if (StringUtils.isNotBlank(annotation.provider())) {
+            element.attr("data-marker-provider", annotation.provider());
+        }
         return element;
     }
 
@@ -275,6 +281,9 @@ class SourcePrinter {
             if (marker.isNavigable()) {
                 classes.add(MARKER + "--navigable");
             }
+        }
+        if (marker.isGutter()) {
+            classes.add(MARKER + "--gutter");
         }
         var element = div().withClasses(classes.toArray(String[]::new));
         element.withId(positioned.id())

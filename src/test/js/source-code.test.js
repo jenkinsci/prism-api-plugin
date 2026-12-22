@@ -72,7 +72,8 @@ function createSource(lines, markers, language = "language-java", firstLine = 1,
     .map((marker) => {
       const classes =
         `prism-marker prism-marker--${marker.severity}${marker.empty ? " prism-marker--empty" : ""}` +
-        `${marker.navigable ? " prism-marker--navigable" : ""}`;
+        `${marker.navigable ? " prism-marker--navigable" : ""}` +
+        `${marker.gutter ? " prism-marker--gutter" : ""}`;
       const rangeLinks = (marker.ranges || "")
         .split(" ")
         .filter((range) => range)
@@ -942,5 +943,69 @@ describe("additional ranges of a marker", () => {
     loadScript();
 
     expect(getRows().map(markedSeverity)).toEqual([undefined, undefined, undefined, "warning", undefined]);
+  });
+});
+
+describe("markers with a stripe only", () => {
+  const coverage = { id: "coverage", start: 1, end: 30, anchor: 30, severity: "error", empty: true, gutter: true };
+  const covered = { id: "covered", start: 30, end: 40, anchor: 40, severity: "success", empty: true, gutter: true };
+  const warning = { id: "warning", start: 30, end: 30, anchor: 30, severity: "info" };
+  const lines = Array.from({ length: 60 }, (_, index) => "line " + (index + 1));
+
+  function gutterSeverity(row) {
+    if (!row.classList.contains("prism-line--gutter")) {
+      return undefined;
+    }
+    return ["error", "warning", "info", "success"].filter((severity) =>
+      row.classList.contains("prism-line--gutter-" + severity),
+    );
+  }
+
+  test("should not change the highlight of the other markers", () => {
+    createSource(lines, [coverage, covered, warning]);
+
+    loadScript();
+
+    const rows = getRows();
+    expect(markedSeverity(rows[0])).toBeUndefined();
+    expect(gutterSeverity(rows[0])).toEqual(["error"]);
+    expect(markedSeverity(rows[29])).toBe("info");
+    expect(gutterSeverity(rows[29])).toEqual(["error"]);
+    expect(gutterSeverity(rows[30])).toEqual(["success"]);
+    expect(gutterSeverity(rows[40])).toBeUndefined();
+  });
+
+  test("should remove the stripe of hidden markers", () => {
+    createSource(lines, [coverage, covered, warning]);
+    loadScript();
+
+    document.getElementById("coverage").hidden = true;
+    notifyChangedMarkers();
+
+    expect(gutterSeverity(getRows()[0])).toBeUndefined();
+    expect(gutterSeverity(getRows()[29])).toEqual(["success"]);
+    expect(markedSeverity(getRows()[29])).toBe("info");
+  });
+
+  test("should collapse lines that have a stripe only", () => {
+    createSource(lines, [coverage, warning], "language-java", 1, 'data-collapse="true"');
+
+    loadScript();
+
+    expect(getRows().filter((row) => !row.hidden).map((row) => row.dataset.line)).toEqual([
+      "27", "28", "29", "30", "31", "32", "33",
+    ]);
+  });
+
+  test("should show only navigable markers in the ruler", () => {
+    createSource(lines, [coverage, { ...covered, navigable: true }, warning]);
+
+    loadScript();
+
+    expect(Array.from(document.querySelectorAll(".prism-ruler__mark")).map((mark) => mark.dataset.marker)).toEqual(
+      expect.arrayContaining(["covered", "warning"]),
+    );
+    expect(document.querySelectorAll(".prism-ruler__mark").length).toBe(2);
+    expect(position()).toContain("/ 2");
   });
 });
