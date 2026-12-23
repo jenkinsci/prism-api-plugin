@@ -1,5 +1,6 @@
 package io.jenkins.plugins.prism;
 
+import edu.hm.hafner.util.VisibleForTesting;
 import hudson.model.Job;
 import hudson.model.ModelObject;
 import hudson.model.Run;
@@ -8,7 +9,9 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 
@@ -108,6 +111,7 @@ public class SourceCodeViewModel implements ModelObject {
     private final String fileName;
     private final String sourceCode;
     private final boolean collapsible;
+    private final List<SourceMarkerProvider> markerProviders;
 
     /**
      * Creates a new source code view model instance.
@@ -135,14 +139,20 @@ public class SourceCodeViewModel implements ModelObject {
         this.fileName = fileName;
         sourceCode = render(sourceCodeReader, markers);
         collapsible = true;
+        markerProviders = List.of();
     }
 
     private SourceCodeViewModel(
-            final Run<?, ?> owner, final String fileName, final String sourceCode, final boolean isCollapsible) {
+            final Run<?, ?> owner,
+            final String fileName,
+            final String sourceCode,
+            final boolean isCollapsible,
+            final List<SourceMarkerProvider> markerProviders) {
         this.owner = owner;
         this.fileName = fileName;
         this.sourceCode = sourceCode;
         this.collapsible = isCollapsible;
+        this.markerProviders = List.copyOf(markerProviders);
     }
 
     public PrismConfiguration getPrismConfiguration() {
@@ -192,6 +202,18 @@ public class SourceCodeViewModel implements ModelObject {
     }
 
     /**
+     * Returns the providers that created at least one marker or annotation of this view. A page can use the providers to
+     * let the user select the visible markers: the markers and annotations of a provider have the attribute
+     * {@code data-marker-provider} with the ID of the provider.
+     *
+     * @return the providers, the list is empty if the view does not show the markers of the providers
+     * @see Builder#withMarkersOfProviders(SourceFile)
+     */
+    public List<SourceMarkerProvider> getMarkerProviders() {
+        return markerProviders;
+    }
+
+    /**
      * Creates the view model of a source code view with additional options. By default, the whole content is shown,
      * the content is colorized based on the file name, and the permission to view source code is checked.
      *
@@ -218,6 +240,8 @@ public class SourceCodeViewModel implements ModelObject {
         private int lastLine = Integer.MAX_VALUE;
         private boolean isPermissionCheckRequired = true;
         private boolean isCollapsible = true;
+        private Optional<SourceFile> providedFile = Optional.empty();
+        private final JenkinsFacade jenkinsFacade;
 
         /**
          * Creates a new builder.
@@ -228,8 +252,14 @@ public class SourceCodeViewModel implements ModelObject {
          *         the file name of the shown content, used to select the language of the syntax highlighting
          */
         public Builder(final Run<?, ?> owner, final String fileName) {
+            this(owner, fileName, new JenkinsFacade());
+        }
+
+        @VisibleForTesting
+        Builder(final Run<?, ?> owner, final String fileName, final JenkinsFacade jenkinsFacade) {
             this.owner = owner;
             this.fileName = fileName;
+            this.jenkinsFacade = jenkinsFacade;
         }
 
         /**
@@ -261,6 +291,25 @@ public class SourceCodeViewModel implements ModelObject {
         @SuppressWarnings("checkstyle:HiddenField")
         public Builder withLineAnnotations(final List<LineAnnotation> annotations) {
             this.annotations = List.copyOf(annotations);
+            return this;
+        }
+
+        /**
+         * Shows the markers and annotations of all registered {@link SourceMarkerProvider providers} for the specified
+         * file, in addition to the markers and annotations that have been defined with this builder. If there are
+         * several annotations for the same line, then the annotation that has been defined with this builder is shown.
+         * The providers are not called if the user is not allowed to view the source code. If a provider contributes to
+         * the view, then a single marker is not selected automatically: such a view shows the results for a whole file,
+         * so the page should not scroll to a marker.
+         *
+         * @param file
+         *         the shown file, part of the {@link SourceStore} of the build
+         *
+         * @return this builder
+         * @see SourceCodeViewModel#getMarkerProviders()
+         */
+        public Builder withMarkersOfProviders(final SourceFile file) {
+            providedFile = Optional.of(file);
             return this;
         }
 
@@ -337,7 +386,8 @@ public class SourceCodeViewModel implements ModelObject {
                         String.format(
                                 "%s%n%s",
                                 ExceptionUtils.getMessage(exception), ExceptionUtils.getStackTrace(exception)),
-                        isCollapsible);
+                        isCollapsible,
+                        List.of());
             }
         }
 
@@ -364,11 +414,24 @@ public class SourceCodeViewModel implements ModelObject {
         private SourceCodeViewModel render(final Stream<String> lines) {
             long excerptSize = Math.max(0L, (long) lastLine - firstLine + 1);
             var excerpt = lines.skip(firstLine - 1L).limit(excerptSize);
+            var provided = collectMarkersOfProviders();
+            var allMarkers = new ArrayList<>(markers);
+            allMarkers.addAll(provided.getMarkers());
+            var allAnnotations = new ArrayList<>(provided.getAnnotations());
+            allAnnotations.addAll(annotations);
             return new SourceCodeViewModel(
                     owner,
                     fileName,
-                    new SourcePrinter().render(fileName, excerpt, markers, annotations, firstLine, isPlainText),
-                    isCollapsible);
+                    new SourcePrinter().render(fileName, excerpt, allMarkers, allAnnotations, firstLine, isPlainText),
+                    isCollapsible,
+                    provided.getActiveProviders());
+        }
+
+        private SourceMarkerCollector collectMarkersOfProviders() {
+            return providedFile
+                    .map(file -> new SourceMarkerCollector(
+                            jenkinsFacade.getExtensionsFor(SourceMarkerProvider.class), owner, file))
+                    .orElseGet(SourceMarkerCollector::new);
         }
     }
 }

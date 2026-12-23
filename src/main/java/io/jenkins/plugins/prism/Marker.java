@@ -25,6 +25,8 @@ import org.apache.commons.lang3.StringUtils;
  */
 @SuppressWarnings("PMD.DataClass")
 public class Marker {
+    private static final String PROVIDER = "provider";
+
     private final String id;
     private final String title;
     private final String icon;
@@ -41,6 +43,7 @@ public class Marker {
     private final Map<String, String> data;
     private final boolean navigable;
     private final List<Range> additionalRanges;
+    private final boolean gutter;
 
     @SuppressWarnings("checkstyle:ParameterNumber")
     Marker(
@@ -57,7 +60,8 @@ public class Marker {
             final List<Link> links,
             final Map<String, String> data,
             final boolean navigable,
-            final List<Range> additionalRanges) {
+            final List<Range> additionalRanges,
+            final boolean gutter) {
         this.id = id;
         this.title = title;
         this.icon = icon;
@@ -72,6 +76,37 @@ public class Marker {
         this.data = Map.copyOf(data);
         this.navigable = navigable;
         this.additionalRanges = List.copyOf(additionalRanges);
+        this.gutter = gutter;
+    }
+
+    /**
+     * Returns a copy of this marker that has been created by the specified provider: the ID of the provider is the
+     * prefix of the ID of the marker, and it is part of the data of the marker. A marker without an ID still has no ID.
+     *
+     * @param provider
+     *         the ID of the provider
+     *
+     * @return the copy
+     */
+    Marker withProvider(final String provider) {
+        var providerData = new LinkedHashMap<>(data);
+        providerData.put(PROVIDER, provider);
+        return new Marker(
+                StringUtils.isBlank(id) ? id : provider + "-" + id,
+                title,
+                icon,
+                description,
+                lineStart,
+                lineEnd,
+                columnStart,
+                columnEnd,
+                severity,
+                badges,
+                links,
+                providerData,
+                navigable,
+                additionalRanges,
+                gutter);
     }
 
     /**
@@ -172,6 +207,17 @@ public class Marker {
      */
     public List<Range> getAdditionalRanges() {
         return additionalRanges;
+    }
+
+    /**
+     * Returns whether the lines of this marker get only a stripe at the edge of the source code view, in the color of
+     * the severity. Otherwise, the lines are highlighted with a background.
+     *
+     * @return {@code true} if the lines get only a stripe, {@code false} if the lines are highlighted
+     * @see MarkerBuilder#withGutter()
+     */
+    public boolean isGutter() {
+        return gutter;
     }
 
     /**
@@ -322,6 +368,7 @@ public class Marker {
         private int columnEnd;
         private boolean navigable;
         private final List<Range> additionalRanges = new ArrayList<>();
+        private boolean gutter;
 
         /**
          * Defines the ID of the marker. The ID is used as ID of the HTML element that shows the marker in the source
@@ -460,6 +507,20 @@ public class Marker {
          */
         public MarkerBuilder withNavigation() {
             navigable = true;
+            return this;
+        }
+
+        /**
+         * Shows only a stripe at the edge of the marked lines, in the color of the severity. The lines are not
+         * highlighted with a background, and the columns of the marker are not marked. Use this option for markers that
+         * cover many lines (e.g., the coverage of a file), so that the other markers in these lines remain visible: the
+         * highlight of a line does not depend on the severity of its stripe. Such a marker does not prevent that its
+         * lines are collapsed, and it is part of the overview ruler only if it is part of the navigation.
+         *
+         * @return this builder
+         */
+        public MarkerBuilder withGutter() {
+            gutter = true;
             return this;
         }
 
@@ -624,7 +685,8 @@ public class Marker {
                     links,
                     data,
                     navigable,
-                    ranges);
+                    ranges,
+                    gutter);
         }
 
         private Range createRange(

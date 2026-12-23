@@ -84,6 +84,13 @@
   user-select: none;
 }
 
+/* Annotations that are hidden by a filter of the page: the column (and the bar of a marked line) is still visible */
+.prism-line__annotation[hidden] {
+  display: block;
+  color: transparent;
+  pointer-events: none;
+}
+
 /* Marked lines: a bar next to the line numbers and a light background in the color of the severity */
 .prism-line--marked {
   background: color-mix(in srgb, var(--prism-severity-color) 10%, transparent);
@@ -100,6 +107,43 @@
 
 .prism-line--marked .prism-line__annotation {
   box-shadow: inset -3px 0 0 var(--prism-severity-color);
+}
+
+/*
+ * Lines of the markers that show only a stripe: the stripe is at the left edge of the line, so it is visible together with
+ * the bar and the background of a marked line.
+ */
+.prism-line--gutter .prism-line__number {
+  position: relative;
+}
+
+/* The element is wider than the visible stripe, so it is easier to open the tooltip */
+.prism-line__stripe {
+  display: none;
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 12px;
+  background: linear-gradient(var(--prism-gutter-color), var(--prism-gutter-color)) left / 4px 100% no-repeat;
+}
+
+.prism-line--gutter .prism-line__stripe {
+  display: block;
+}
+
+.prism-line--gutter-error {
+  --prism-gutter-color: var(--prism-color-error);
+}
+
+.prism-line--gutter-warning {
+  --prism-gutter-color: var(--prism-color-warning);
+}
+
+.prism-line--gutter-info {
+  --prism-gutter-color: var(--prism-color-info);
+}
+
+.prism-line--gutter-success {
+  --prism-gutter-color: var(--prism-color-success);
 }
 
 /* Line selected by the fragment of the URL (e.g., #L42) */

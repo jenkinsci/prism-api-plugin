@@ -72,7 +72,8 @@ function createSource(lines, markers, language = "language-java", firstLine = 1,
     .map((marker) => {
       const classes =
         `prism-marker prism-marker--${marker.severity}${marker.empty ? " prism-marker--empty" : ""}` +
-        `${marker.navigable ? " prism-marker--navigable" : ""}`;
+        `${marker.navigable ? " prism-marker--navigable" : ""}` +
+        `${marker.gutter ? " prism-marker--gutter" : ""}`;
       const rangeLinks = (marker.ranges || "")
         .split(" ")
         .filter((range) => range)
@@ -712,6 +713,19 @@ describe("selection and navigation", () => {
     expect(getSelected()).toEqual(["second"]);
   });
 
+  test("should not select a single marker automatically if disabled", () => {
+    createSource(JAVA_SOURCE.map(escape), [markers[0]], "language-java", 1, 'data-select-single="false"');
+
+    loadScript();
+
+    expect(getSelected()).toEqual([]);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+
+    pressKey("j");
+
+    expect(getSelected()).toEqual([markers[0].id]);
+  });
+
   test("should navigate with the keys j and k and skip hidden markers", () => {
     createSource(JAVA_SOURCE.map(escape), markers);
     loadScript();
@@ -942,5 +956,99 @@ describe("additional ranges of a marker", () => {
     loadScript();
 
     expect(getRows().map(markedSeverity)).toEqual([undefined, undefined, undefined, "warning", undefined]);
+  });
+});
+
+describe("markers with a stripe only", () => {
+  const coverage = { id: "coverage", start: 1, end: 30, anchor: 30, severity: "error", empty: true, gutter: true };
+  const covered = { id: "covered", start: 30, end: 40, anchor: 40, severity: "success", empty: true, gutter: true };
+  const warning = { id: "warning", start: 30, end: 30, anchor: 30, severity: "info" };
+  const lines = Array.from({ length: 60 }, (_, index) => "line " + (index + 1));
+
+  function gutterSeverity(row) {
+    if (!row.classList.contains("prism-line--gutter")) {
+      return undefined;
+    }
+    return ["error", "warning", "info", "success"].filter((severity) =>
+      row.classList.contains("prism-line--gutter-" + severity),
+    );
+  }
+
+  test("should not change the highlight of the other markers", () => {
+    createSource(lines, [coverage, covered, warning]);
+
+    loadScript();
+
+    const rows = getRows();
+    expect(markedSeverity(rows[0])).toBeUndefined();
+    expect(gutterSeverity(rows[0])).toEqual(["error"]);
+    expect(markedSeverity(rows[29])).toBe("info");
+    expect(gutterSeverity(rows[29])).toEqual(["error"]);
+    expect(gutterSeverity(rows[30])).toEqual(["success"]);
+    expect(gutterSeverity(rows[40])).toBeUndefined();
+  });
+
+  test("should remove the stripe of hidden markers", () => {
+    createSource(lines, [coverage, covered, warning]);
+    loadScript();
+
+    document.getElementById("coverage").hidden = true;
+    notifyChangedMarkers();
+
+    expect(gutterSeverity(getRows()[0])).toBeUndefined();
+    expect(gutterSeverity(getRows()[29])).toEqual(["success"]);
+    expect(markedSeverity(getRows()[29])).toBe("info");
+  });
+
+  test("should show the tooltip of the annotation for the stripe of the same provider", async () => {
+    const annotations = [
+      { line: 1, text: "0", tooltip: "Not covered" },
+      { line: 41, text: "1", tooltip: "No stripe" },
+    ];
+    createSource(lines, [coverage, warning], "language-java", 1, "", annotations);
+    const prism = await loadPrism();
+    loadScript();
+    const getStripe = (index) => getRows()[index].querySelector(".prism-line__number > .prism-line__stripe");
+    const stripe = getStripe(0);
+
+    expect(stripe.getAttribute("tooltip")).toBe("Not covered");
+    expect(getStripe(1).hasAttribute("tooltip")).toBe(false);
+    expect(getStripe(40).hasAttribute("tooltip")).toBe(false);
+
+    const row = getRows()[0];
+    prism.highlightElement(document.querySelector(".prism-source__raw > code"));
+    expect(getRows()[0]).not.toBe(row);
+    expect(getStripe(0)).toBe(stripe);
+  });
+
+  test("should not show the tooltip of an annotation of another provider", () => {
+    createSource(lines, [coverage], "language-java", 1, "", [{ line: 1, text: "0", tooltip: "Other" }]);
+    document.getElementById("coverage").dataset.markerProvider = "coverage";
+
+    loadScript();
+
+    expect(getRows()[0].querySelector(".prism-line__stripe").hasAttribute("tooltip")).toBe(false);
+  });
+
+  test("should collapse lines that have a stripe only", () => {
+    createSource(lines, [coverage, warning], "language-java", 1, 'data-collapse="true"');
+
+    loadScript();
+
+    expect(getRows().filter((row) => !row.hidden).map((row) => row.dataset.line)).toEqual([
+      "27", "28", "29", "30", "31", "32", "33",
+    ]);
+  });
+
+  test("should show only navigable markers in the ruler", () => {
+    createSource(lines, [coverage, { ...covered, navigable: true }, warning]);
+
+    loadScript();
+
+    expect(Array.from(document.querySelectorAll(".prism-ruler__mark")).map((mark) => mark.dataset.marker)).toEqual(
+      expect.arrayContaining(["covered", "warning"]),
+    );
+    expect(document.querySelectorAll(".prism-ruler__mark").length).toBe(2);
+    expect(position()).toContain("/ 2");
   });
 });
