@@ -13,7 +13,8 @@
  *   <li>The lines of the visible markers are highlighted with the color of the highest severity.</li>
  *   <li>Markers with the class 'prism-marker--gutter' do not highlight their lines: these lines get only a stripe at
  *   the edge, in the color of the highest severity of these markers. Such lines might be collapsed, and the ruler shows
- *   these markers only if they are part of the navigation.</li>
+ *   these markers only if they are part of the navigation. The stripe has the same tooltip as the annotation of the
+ *   line, if both have been created by the same provider.</li>
  *   <li>A marker might have additional ranges (attribute 'data-ranges', e.g. "12-14 20-20"): the box is shown after
  *   the primary range only, but the lines of all ranges are highlighted and shown in the ruler. The marker is selected
  *   by any line of its ranges, and the lines of all ranges of the selected marker are highlighted. The links to the
@@ -54,6 +55,7 @@
   const MARKER = ".prism-marker";
   const ANNOTATIONS = ".prism-source__annotations > [data-line]";
   const ANNOTATION = "prism-line__annotation";
+  const STRIPE = "prism-line__stripe";
   const EMPTY = "prism-marker--empty";
   const CARD = ".prism-marker:not(." + EMPTY + ")";
   const NAVIGABLE_MARKER = "prism-marker--navigable";
@@ -94,6 +96,8 @@
   const overlays = { elements: undefined };
   // the annotations of the lines, indexed by their line numbers (collected once, see getAnnotations)
   const annotations = { byLine: undefined };
+  // the elements that show the stripes, indexed by the numbers of the lines (created once, see getStripe)
+  const stripes = new Map();
 
   /**
    * Splits the (colorized) content of an element into lines. Elements that contain line breaks (e.g., a token of a
@@ -423,6 +427,36 @@
     );
   }
 
+  /**
+   * Returns the element that shows the stripe of the specified line. Jenkins registers the tooltips only once when the
+   * page is loaded, so the elements are kept if the layout is created again.
+   *
+   * @param {number} number the number of the line
+   * @param {Element|undefined} annotation the annotation of the line
+   * @returns {Element} the stripe
+   */
+  function getStripe(number, annotation) {
+    if (!stripes.has(number)) {
+      const stripe = document.createElement("span");
+      stripe.className = STRIPE;
+      const tooltip = annotation?.getAttribute("tooltip");
+      const provider = annotation?.dataset.markerProvider;
+      if (
+        tooltip &&
+        getMarkers().some(
+          (marker) =>
+            isGutter(marker) &&
+            marker.dataset.markerProvider === provider &&
+            containsLine(marker, number),
+        )
+      ) {
+        stripe.setAttribute("tooltip", tooltip);
+      }
+      stripes.set(number, stripe);
+    }
+    return stripes.get(number);
+  }
+
   function createLine(number, content, annotationsByLine) {
     const line = document.createElement("div");
     line.className = LINE;
@@ -433,6 +467,7 @@
     link.className = "prism-line__number";
     link.href = "#L" + number;
     link.textContent = String(number);
+    link.prepend(getStripe(number, annotationsByLine.get(number)));
     line.appendChild(link);
 
     if (annotationsByLine.size > 0) {

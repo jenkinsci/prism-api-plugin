@@ -1000,6 +1000,36 @@ describe("markers with a stripe only", () => {
     expect(markedSeverity(getRows()[29])).toBe("info");
   });
 
+  test("should show the tooltip of the annotation for the stripe of the same provider", async () => {
+    const annotations = [
+      { line: 1, text: "0", tooltip: "Not covered" },
+      { line: 41, text: "1", tooltip: "No stripe" },
+    ];
+    createSource(lines, [coverage, warning], "language-java", 1, "", annotations);
+    const prism = await loadPrism();
+    loadScript();
+    const getStripe = (index) => getRows()[index].querySelector(".prism-line__number > .prism-line__stripe");
+    const stripe = getStripe(0);
+
+    expect(stripe.getAttribute("tooltip")).toBe("Not covered");
+    expect(getStripe(1).hasAttribute("tooltip")).toBe(false);
+    expect(getStripe(40).hasAttribute("tooltip")).toBe(false);
+
+    const row = getRows()[0];
+    prism.highlightElement(document.querySelector(".prism-source__raw > code"));
+    expect(getRows()[0]).not.toBe(row);
+    expect(getStripe(0)).toBe(stripe);
+  });
+
+  test("should not show the tooltip of an annotation of another provider", () => {
+    createSource(lines, [coverage], "language-java", 1, "", [{ line: 1, text: "0", tooltip: "Other" }]);
+    document.getElementById("coverage").dataset.markerProvider = "coverage";
+
+    loadScript();
+
+    expect(getRows()[0].querySelector(".prism-line__stripe").hasAttribute("tooltip")).toBe(false);
+  });
+
   test("should collapse lines that have a stripe only", () => {
     createSource(lines, [coverage, warning], "language-java", 1, 'data-collapse="true"');
 
