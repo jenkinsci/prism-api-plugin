@@ -298,7 +298,9 @@ public class SourceCodeViewModel implements ModelObject {
          * Shows the markers and annotations of all registered {@link SourceMarkerProvider providers} for the specified
          * file, in addition to the markers and annotations that have been defined with this builder. If there are
          * several annotations for the same line, then the annotation that has been defined with this builder is shown.
-         * The providers are not called if the user is not allowed to view the source code.
+         * The providers are not called if the user is not allowed to view the source code. If a provider contributes to
+         * the view, then a single marker is not selected automatically: such a view shows the results for a whole file,
+         * so the page should not scroll to a marker.
          *
          * @param file
          *         the shown file, part of the {@link SourceStore} of the build

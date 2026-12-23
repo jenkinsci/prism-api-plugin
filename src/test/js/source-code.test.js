@@ -713,6 +713,19 @@ describe("selection and navigation", () => {
     expect(getSelected()).toEqual(["second"]);
   });
 
+  test("should not select a single marker automatically if disabled", () => {
+    createSource(JAVA_SOURCE.map(escape), [markers[0]], "language-java", 1, 'data-select-single="false"');
+
+    loadScript();
+
+    expect(getSelected()).toEqual([]);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+
+    pressKey("j");
+
+    expect(getSelected()).toEqual([markers[0].id]);
+  });
+
   test("should navigate with the keys j and k and skip hidden markers", () => {
     createSource(JAVA_SOURCE.map(escape), markers);
     loadScript();

@@ -22,7 +22,8 @@
  *   shown in a separate column between the line numbers and the code.</li>
  *   <li>A marker is selected by the fragment of the URL: either the ID of the marker or a line number ("42" or
  *   "L42", then all markers that contain the line are selected). If there is only one marker, then this marker is
- *   selected automatically. The view scrolls to the first selected marker (or line).</li>
+ *   selected automatically (unless the attribute 'data-select-single' of the view is 'false'). The view scrolls to the
+ *   first selected marker (or line).</li>
  *   <li>Each marker gets a button that copies the link to the marker (URL with the ID of the marker as fragment).
  *   </li>
  *   <li>The previous and next visible marker can be selected with the floating buttons (tag 'prism:navigation') or
@@ -804,7 +805,13 @@
         containsLine(marker, fragment.line),
       );
     }
-    if (selected.length === 0 && !fragment.line && markers.length === 1) {
+    const isSingleSelected = getSource()?.dataset.selectSingle !== "false";
+    if (
+      isSingleSelected &&
+      selected.length === 0 &&
+      !fragment.line &&
+      markers.length === 1
+    ) {
       selected = markers;
     }
 
