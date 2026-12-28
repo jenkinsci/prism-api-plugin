@@ -49,7 +49,7 @@
     <hpi.compatibleSinceVersion>1.29.0-9</hpi.compatibleSinceVersion>
 
     <testcontainers.version>2.0.5</testcontainers.version>
-    <plugin-util-api.version>7.1450.v332b_9d8a_c2df</plugin-util-api.version>
+    <plugin-util-api.version>7.1456.v5eea_17588b_b_4</plugin-util-api.version>
   </properties>
 
   <dependencies>
