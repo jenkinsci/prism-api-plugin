@@ -152,7 +152,7 @@ class AgentSourceCollector extends MasterToSlaveFileCallable<AgentSourceCollecto
                 requested,
                 path,
                 entry,
-                context.moduleDetector.guessModuleName(file.path().toString()),
+                context.moduleDetector.guessModuleName(PATH_UTIL.getAbsolutePath(file.path())),
                 detectPackage(file.real())));
         context.transferred++;
     }
