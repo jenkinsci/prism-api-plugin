@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -159,6 +160,31 @@ class SourceStoreTest {
 
         assertThat(withoutModule.get(outside).getModule()).isEmpty();
         assertThat(SourceStore.of(build).find(maven)).map(SourceFile::getModule).contains("Maven Module");
+    }
+
+    /**
+     * Verifies that the module of a file is detected if the path of the workspace is not normalized: on Windows and
+     * macOS, the same folder can be referenced using different spellings.
+     *
+     * @param folder
+     *         the parent folder of the workspace
+     * @param build
+     *         the build folder
+     *
+     * @throws Exception
+     *         if the test fails
+     */
+    @Test
+    @EnabledOnOs({OS.WINDOWS, OS.MAC})
+    void shouldDetectModulesIfWorkspaceIsNotNormalized(@TempDir final Path folder, @TempDir final Path build)
+            throws Exception {
+        var workspace = Files.createDirectory(folder.resolve("Workspace"));
+        write(workspace, "pom.xml", "<project><artifactId>parent</artifactId></project>");
+        write(workspace, JAVA_FILE, JAVA_CONTENT);
+
+        var files = collect(SourceStore.of(build), folder.resolve("WORKSPACE"), options("warnings", ""), JAVA_FILE);
+
+        assertThat(files.get(JAVA_FILE).getModule()).isEqualTo("parent");
     }
 
     /**
