@@ -60,6 +60,8 @@ public class FilePermissionEnforcer {
         Set<String> permittedAbsolutePaths =
                 permittedDirectories.stream().map(PATH_UTIL::getAbsolutePath).collect(Collectors.toSet());
         permittedAbsolutePaths.add(workspace.getRemote());
+        // The file name has been converted to the real path (e.g., without Windows short names like RUNNER~1)
+        permittedAbsolutePaths.add(PATH_UTIL.getAbsolutePath(workspace.getRemote()));
         permittedAbsolutePaths.add(resolveWorkspace(workspace));
 
         return permittedAbsolutePaths.stream()
