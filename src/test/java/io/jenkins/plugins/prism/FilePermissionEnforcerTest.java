@@ -10,8 +10,10 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junitpioneer.jupiter.Issue;
 
 /**
@@ -56,6 +58,35 @@ class FilePermissionEnforcerTest {
         } catch (FileSystemException e) {
             // Symbolic links are not supported on this platform
         }
+    }
+
+    @Test
+    void shouldAllowExistingFilesInTemporaryWorkspace(@TempDir final Path workspace) throws IOException {
+        // On Windows, the path of the temporary folder might contain short names (e.g., RUNNER~1)
+        var file = Files.createFile(workspace.resolve("file.txt"));
+
+        FilePermissionEnforcer validator = new FilePermissionEnforcer();
+        assertThat(validator.isInWorkspace(file.toString(), new FilePath(workspace.toFile())))
+                .isTrue();
+        assertThat(validator.isInWorkspace(
+                        workspace.resolve("missing.txt").toString(), new FilePath(workspace.toFile())))
+                .isTrue();
+    }
+
+    @Test
+    void shouldAllowExistingFilesIfWorkspaceIsNotTheRealPath(@TempDir final Path folder) throws IOException {
+        var workspace = Files.createDirectory(folder.resolve("workspace"));
+        var file = Files.createFile(workspace.resolve("file.txt"));
+        var outside = Files.createFile(folder.resolve("outside.txt"));
+
+        var alias = folder.resolve("WORKSPACE");
+        assumeThat(alias).as("File system is case-insensitive").exists();
+
+        FilePermissionEnforcer validator = new FilePermissionEnforcer();
+        assertThat(validator.isInWorkspace(file.toString(), new FilePath(alias.toFile())))
+                .isTrue();
+        assertThat(validator.isInWorkspace(outside.toString(), new FilePath(alias.toFile())))
+                .isFalse();
     }
 
     @Test
